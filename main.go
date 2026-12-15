@@ -48,8 +48,11 @@ Usage:
   artel whoami [--server <url>]                          verify the stored token
   artel server list                                      list logged-in servers (* = default)
   artel server default <url>                             set the default server
-  artel harness list [--server <url>]                  list Harness setups in the vault
+  artel harness list [--server <url>]                    list Harness setups in the vault
   artel harness install <name> [--server <url>] [--yes]  download a Harness setup ZIP and install it
+  artel harness pull <name> [--server <url>] [--force]   fetch setup + files from the vault
+  artel harness push <name> [--server <url>] [--force]   upload local files + setup to the vault
+  artel harness sync <name> [--take-local|--take-vault]  show per-file vault/local divergence
   artel version                                          print version
 
 Tokens are stored in ~/.artel/settings.json (0600).

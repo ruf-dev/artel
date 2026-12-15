@@ -12,6 +12,11 @@
 | `artel server list` / `artel server default <url>` | Multi-server management; `*` marks the default. |
 | `artel harness list [--server <url>]` | Lists Harness setups in the key's vault (scans `.harness/*/setup`). |
 | `artel harness install <name> [--server <url>] [--yes]` | Calls MCP `get_harness_download_link`, downloads the setup ZIP, previews changes, then installs natively (manifest validation, sha256 checks, backups under `~/.agents/backups`, atomic writes, `kimi-hooks.toml` merging into `~/.kimi-code/config.toml`) — no `install.py` involved. |
+| `artel harness pull <name> [--server <url>] [--force]` | Fetches the setup composition + every mapped file from the vault and writes them to their local targets (regenerating the agents file from block sources). Refuses to overwrite local changes made since the last sync unless `--force` (backs up first). |
+| `artel harness push <name> [--server <url>] [--force]` | Uploads local files + the setup document back to the vault. Refuses to overwrite vault changes that were never pulled — run `pull` first or use `--force`. |
+| `artel harness sync <name> [--take-local \| --take-vault]` | Three-way status per file (in-sync / local-only / vault-only / conflict / missing) against the last-synced hashes in `~/.artel/harness/<server>/<name>/state.json`; the flags resolve non-clean files. |
+
+Sync state — the setup JSON (`setup.json`) and per-file sha256 bases (`state.json`) — lives under `~/.artel/harness/<server>/<setup>/`. `harness install` records the same state, so `push`/`sync` work right after an install.
 | `artel version` | Print version (injected via ldflags by goreleaser). |
 
 ## Release

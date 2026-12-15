@@ -15,6 +15,27 @@ import (
 // and returns the first text content item. It surfaces both JSON-RPC errors
 // and tool-level isError results.
 func mcpCall(srv settings.Server, toolName string, arguments map[string]any) (string, error) {
+	raw, err := mcpCallRaw(srv, toolName, arguments)
+	if err != nil {
+		return "", err
+	}
+
+	var content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(raw), &content); err != nil || len(content) == 0 {
+		return raw, nil
+	}
+	if content[0].Text == "" {
+		return raw, nil
+	}
+	return content[0].Text, nil
+}
+
+// mcpCallRaw returns the serialized "content" array of the tool result, so
+// callers can handle non-text shapes (e.g. base64 resource blobs) themselves.
+func mcpCallRaw(srv settings.Server, toolName string, arguments map[string]any) (string, error) {
 	reqBody, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -45,8 +66,11 @@ func mcpCall(srv settings.Server, toolName string, arguments map[string]any) (st
 		Result *struct {
 			IsError bool `json:"isError"`
 			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				Resource *struct {
+					Blob string `json:"blob"`
+				} `json:"resource"`
 			} `json:"content"`
 		} `json:"result"`
 		Error *struct {
@@ -65,7 +89,11 @@ func mcpCall(srv settings.Server, toolName string, arguments map[string]any) (st
 	if rpc.Result.IsError {
 		return "", fmt.Errorf("%s: %s", toolName, firstLine([]byte(rpc.Result.Content[0].Text)))
 	}
-	return rpc.Result.Content[0].Text, nil
+	content, err := json.Marshal(rpc.Result.Content)
+	if err != nil {
+		return "", fmt.Errorf("marshal %s content: %w", toolName, err)
+	}
+	return string(content), nil
 }
 
 // vaultFilePaths returns all paths from the vault via the list_files MCP tool.

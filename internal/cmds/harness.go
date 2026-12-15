@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/ruf-dev/artel/internal/harness"
@@ -26,8 +27,14 @@ func Harness(args []string) error {
 		return harnessInstall(args[1:])
 	case "list":
 		return HarnessList(args[1:])
+	case "pull":
+		return harnessPull(args[1:])
+	case "push":
+		return harnessPush(args[1:])
+	case "sync":
+		return harnessSync(args[1:])
 	default:
-		return fmt.Errorf("unknown harness command %q: use install or list", args[0])
+		return fmt.Errorf("unknown harness command %q: use install, list, pull, push, or sync", args[0])
 	}
 }
 
@@ -105,7 +112,43 @@ func harnessInstall(args []string) error {
 	if backup != "" {
 		fmt.Printf("Backups: %s\n", backup)
 	}
+	if err := saveInstallState(srv, name, home); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: sync state not saved (pull/push unavailable until a pull): %v\n", err)
+	}
 	return nil
+}
+
+// saveInstallState records the setup composition and per-file hashes after an
+// install, so a later `harness push`/`sync` has a sync base.
+func saveInstallState(srv settings.Server, name, home string) error {
+	canonical := normalizeSetupName(name)
+	stateDir := harness.StateDir(home, srv.URL, canonical)
+	comp, _, err := fetchComposition(srv, canonical, stateDir)
+	if err != nil {
+		return err
+	}
+	files, err := harness.SyncFiles(*comp)
+	if err != nil {
+		return err
+	}
+	state := &harness.StateFile{Files: map[string]harness.FileState{}}
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(f.Target)))
+		if err != nil {
+			continue
+		}
+		state.Files[f.Target] = harness.FileState{
+			Source: f.Source,
+			SHA256: harness.Sha256Hex(data),
+			Mode:   fmt.Sprintf("%04o", fileMode(f.Target)),
+		}
+	}
+	raw, err := readVaultFile(srv, setupDocPath(canonical))
+	if err != nil {
+		return err
+	}
+	state.SetupSHA256 = harness.Sha256Hex(raw)
+	return harness.SaveState(stateDir, state)
 }
 
 // harnessDownloadLink calls the MCP tools/call endpoint for
