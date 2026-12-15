@@ -24,6 +24,8 @@ func main() {
 		err = cmds.Server(os.Args[2:])
 	case "harness":
 		err = cmds.Harness(os.Args[2:])
+	case "version":
+		fmt.Println("artel", cmds.Version)
 	case "help", "--help", "-h":
 		usage()
 	default:
@@ -46,7 +48,9 @@ Usage:
   artel whoami [--server <url>]                          verify the stored token
   artel server list                                      list logged-in servers (* = default)
   artel server default <url>                             set the default server
+  artel harness list [--server <url>]                  list Harness setups in the vault
   artel harness install <name> [--server <url>] [--yes]  download a Harness setup ZIP and install it
+  artel version                                          print version
 
 Tokens are stored in ~/.artel/settings.json (0600).
 `)

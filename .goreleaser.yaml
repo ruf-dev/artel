@@ -1,0 +1,38 @@
+version: 2
+
+project_name: artel
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: artel
+    main: .
+    binary: artel
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X github.com/ruf-dev/artel-bin/internal/cmds.Version={{.Version}}
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: ruf-dev
+    name: artel-bin

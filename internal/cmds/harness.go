@@ -1,7 +1,6 @@
 package cmds
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,8 +24,10 @@ func Harness(args []string) error {
 	switch args[0] {
 	case "install":
 		return harnessInstall(args[1:])
+	case "list":
+		return HarnessList(args[1:])
 	default:
-		return fmt.Errorf("unknown harness command %q: use install", args[0])
+		return fmt.Errorf("unknown harness command %q: use install or list", args[0])
 	}
 }
 
@@ -110,61 +111,13 @@ func harnessInstall(args []string) error {
 // harnessDownloadLink calls the MCP tools/call endpoint for
 // get_harness_download_link and returns the one-time URL from its JSON result.
 func harnessDownloadLink(srv settings.Server, name string) (string, error) {
-	reqBody, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      1,
-		"method":  "tools/call",
-		"params": map[string]any{
-			"name":      "get_harness_download_link",
-			"arguments": map[string]any{"name": name},
-		},
-	})
-	req, err := http.NewRequest("POST", srv.URL+"/mcp", bytes.NewReader(reqBody))
+	text, err := mcpCall(srv, "get_harness_download_link", map[string]any{"name": name})
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+srv.Token)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("request download link: %w", err)
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("request download link: %s: %s", resp.Status, firstLine(data))
-	}
-
-	var rpc struct {
-		Result *struct {
-			IsError bool `json:"isError"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(data, &rpc); err != nil {
-		return "", fmt.Errorf("parse download link response: %w", err)
-	}
-	if rpc.Error != nil {
-		return "", fmt.Errorf("get_harness_download_link: %s", rpc.Error.Message)
-	}
-	if rpc.Result == nil || len(rpc.Result.Content) == 0 {
-		return "", fmt.Errorf("get_harness_download_link: empty result: %s", firstLine(data))
-	}
-	if rpc.Result.IsError {
-		return "", fmt.Errorf("get_harness_download_link: %s", firstLine([]byte(rpc.Result.Content[0].Text)))
-	}
-
 	var payload struct {
 		URL string `json:"url"`
 	}
-	text := rpc.Result.Content[0].Text
 	if err := json.Unmarshal([]byte(text), &payload); err != nil || payload.URL == "" {
 		return "", fmt.Errorf("get_harness_download_link: malformed tool result: %s", firstLine([]byte(text)))
 	}

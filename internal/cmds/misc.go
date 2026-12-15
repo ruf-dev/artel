@@ -11,6 +11,9 @@ import (
 	"github.com/ruf-dev/artel-bin/internal/settings"
 )
 
+// Version is injected at build time via -ldflags (goreleaser sets it).
+var Version = "dev"
+
 // serverRefFlag adds a standard --server flag to a FlagSet.
 func serverRefFlag(fs *flag.FlagSet) *string {
 	return fs.String("server", "", "server URL/key (default: the default server)")
