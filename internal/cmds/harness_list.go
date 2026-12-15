@@ -9,7 +9,7 @@ import (
 )
 
 // HarnessList implements `artel harness list` — lists Harness setups in the
-// key's vault by scanning the vault file list for `.harness/*/setup` notes.
+// key's vault by scanning the vault file list for `.harness/setup` notes.
 func HarnessList(args []string) error {
 	fs := flag.NewFlagSet("harness list", flag.ContinueOnError)
 	serverRef := serverRefFlag(fs)
