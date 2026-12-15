@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/ruf-dev/artel-bin/internal/cmds"
+	"github.com/ruf-dev/artel/internal/cmds"
 )
 
 func main() {

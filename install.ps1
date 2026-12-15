@@ -1,8 +1,8 @@
-# Installs the artel CLI from the latest ruf-dev/artel-bin GitHub release.
-# Usage: irm https://raw.githubusercontent.com/ruf-dev/artel-bin/main/install.ps1 | iex
+# Installs the artel CLI from the latest ruf-dev/artel GitHub release.
+# Usage: irm https://raw.githubusercontent.com/ruf-dev/artel/main/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 
-$repo = "ruf-dev/artel-bin"
+$repo = "ruf-dev/artel"
 $binary = "artel.exe"
 
 $arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq [System.Runtime.InteropServices.Architecture]::Arm64) { "arm64" } else { "amd64" }

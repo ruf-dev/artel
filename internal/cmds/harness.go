@@ -10,8 +10,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ruf-dev/artel-bin/internal/harness"
-	"github.com/ruf-dev/artel-bin/internal/settings"
+	"github.com/ruf-dev/artel/internal/harness"
+	"github.com/ruf-dev/artel/internal/settings"
 )
 
 // Harness implements `artel harness install <name>`: asks the server for a

@@ -13,7 +13,7 @@ builds:
     env:
       - CGO_ENABLED=0
     ldflags:
-      - -s -w -X github.com/ruf-dev/artel-bin/internal/cmds.Version={{.Version}}
+      - -s -w -X github.com/ruf-dev/artel/internal/cmds.Version={{.Version}}
     goos:
       - darwin
       - linux
@@ -35,4 +35,4 @@ checksum:
 release:
   github:
     owner: ruf-dev
-    name: artel-bin
+    name: artel

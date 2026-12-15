@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ruf-dev/artel-bin/internal/settings"
+	"github.com/ruf-dev/artel/internal/settings"
 )
 
 // Login implements `artel login`: dynamic client registration against the

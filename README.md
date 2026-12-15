@@ -1,4 +1,4 @@
-# artel-bin
+# artel (CLI)
 
 `artel` — the user-facing CLI for the artel harness. Single static Go binary, stdlib only.
 

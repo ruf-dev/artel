@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ruf-dev/artel-bin/internal/settings"
+	"github.com/ruf-dev/artel/internal/settings"
 )
 
 // HarnessList implements `artel harness list` — lists Harness setups in the

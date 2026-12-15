@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/ruf-dev/artel-bin/internal/settings"
+	"github.com/ruf-dev/artel/internal/settings"
 )
 
 // mcpCall performs a JSON-RPC tools/call against the server's /mcp endpoint

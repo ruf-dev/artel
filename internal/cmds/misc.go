@@ -8,7 +8,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/ruf-dev/artel-bin/internal/settings"
+	"github.com/ruf-dev/artel/internal/settings"
 )
 
 // Version is injected at build time via -ldflags (goreleaser sets it).

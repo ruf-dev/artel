@@ -1,9 +1,9 @@
 #!/bin/sh
-# Installs the artel CLI from the latest ruf-dev/artel-bin GitHub release.
-# Usage: curl -fsSL https://raw.githubusercontent.com/ruf-dev/artel-bin/main/install.sh | bash
+# Installs the artel CLI from the latest ruf-dev/artel GitHub release.
+# Usage: curl -fsSL https://raw.githubusercontent.com/ruf-dev/artel/main/install.sh | bash
 set -eu
 
-repo="ruf-dev/artel-bin"
+repo="ruf-dev/artel"
 binary="artel"
 
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
