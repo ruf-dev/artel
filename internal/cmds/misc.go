@@ -14,9 +14,11 @@ import (
 // Version is injected at build time via -ldflags (goreleaser sets it).
 var Version = "dev"
 
-// serverRefFlag adds a standard --server flag to a FlagSet.
+// serverRefFlag adds a standard --server flag to a FlagSet. The value is a
+// server name as shown by `artel server list`; URLs belong on setup commands
+// (`artel login --server-url`, `artel server default <url>`).
 func serverRefFlag(fs *flag.FlagSet) *string {
-	return fs.String("server", "", "server URL/key (default: the default server)")
+	return fs.String("server", "", "server name (default: the default server)")
 }
 
 // Logout implements `artel logout` — removes the stored token for a server.
