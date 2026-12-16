@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/ruf-dev/artel/internal/settings"
@@ -96,14 +97,16 @@ func mcpCallRaw(srv settings.Server, toolName string, arguments map[string]any) 
 	return string(content), nil
 }
 
-// vaultFilePaths returns all paths from the vault via the list_files MCP tool.
-func vaultFilePaths(srv settings.Server) ([]string, error) {
+// vaultFileIndex returns path -> last-modified unix ms for every note and
+// binary object in the vault via a single list_files MCP call.
+func vaultFileIndex(srv settings.Server) (map[string]int64, error) {
 	text, err := mcpCall(srv, "list_files", map[string]any{})
 	if err != nil {
 		return nil, err
 	}
 	var entries []struct {
-		Path string `json:"path"`
+		Path  string `json:"path"`
+		Mtime int64  `json:"mtime"`
 	}
 	if err := json.Unmarshal([]byte(text), &entries); err != nil {
 		// Some servers wrap the array in an object — try the first JSON array in the text.
@@ -112,9 +115,23 @@ func vaultFilePaths(srv settings.Server) ([]string, error) {
 			return nil, fmt.Errorf("parse list_files result: %w", err)
 		}
 	}
-	paths := make([]string, 0, len(entries))
+	out := make(map[string]int64, len(entries))
 	for _, e := range entries {
-		paths = append(paths, e.Path)
+		out[e.Path] = e.Mtime
 	}
+	return out, nil
+}
+
+// vaultFilePaths returns all paths from the vault via the list_files MCP tool.
+func vaultFilePaths(srv settings.Server) ([]string, error) {
+	index, err := vaultFileIndex(srv)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(index))
+	for path := range index {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
 	return paths, nil
 }

@@ -20,6 +20,11 @@ const StateDirName = ".artel/harness"
 type StateFile struct {
 	// SetupSHA256 is the hash of the setup document at last sync.
 	SetupSHA256 string `json:"setup_sha256"`
+	// SetupMtime is the vault mtime of the setup document at last sync.
+	SetupMtime int64 `json:"setup_mtime,omitempty"`
+	// BlockMtimes records the vault mtimes of block source notes baked into
+	// the generated agents file at last sync.
+	BlockMtimes map[string]int64 `json:"block_mtimes,omitempty"`
 	// Files maps home-relative target -> sync record.
 	Files map[string]FileState `json:"files"`
 }
@@ -31,6 +36,10 @@ type FileState struct {
 	SHA256 string `json:"sha256"`
 	// Mode is the file mode at last sync (e.g. "0755").
 	Mode string `json:"mode,omitempty"`
+	// VaultMtime is the vault mtime at which the vault content had hash
+	// SHA256. When list_files reports the same mtime, the vault file can be
+	// treated as unchanged without a read_file call.
+	VaultMtime int64 `json:"vault_mtime,omitempty"`
 }
 
 func Sha256Hex(data []byte) string {

@@ -1,9 +1,15 @@
 package cmds
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ruf-dev/artel/internal/harness"
+	"github.com/ruf-dev/artel/internal/settings"
 )
 
 func TestClassify_ThreeWay(t *testing.T) {
@@ -88,5 +94,152 @@ func TestClassify_NewFileIdenticalBothSides(t *testing.T) {
 	statuses := classify(files, state, local, vault)
 	if statuses[0].Status != "in-sync" {
 		t.Errorf("got %q, want in-sync", statuses[0].Status)
+	}
+}
+
+func TestSync_DiffAwareSkipsUnchangedVaultIO(t *testing.T) {
+	t.Parallel()
+
+	ruleBody := "# Rule\n"
+	noteBody := "# Note\n"
+	comp := harness.Composition{
+		Version: 1,
+		Blocks: []harness.Block{{
+			Id:      "rule",
+			Name:    "Rule",
+			Sources: []string{".profiles/general/rule.md"},
+		}},
+		Profiles: []string{".profiles/head/note.md"},
+	}
+	agentsBody := harness.Materialize(comp, map[string]string{".profiles/general/rule.md": ruleBody})
+	setupRaw, _ := json.Marshal(comp)
+
+	contents := map[string][]byte{
+		".harness/slim/setup":       setupRaw,
+		".profiles/general/rule.md": []byte(ruleBody),
+		".profiles/head/note.md":    []byte(noteBody),
+		".agents/AGENTS.md":         []byte(agentsBody),
+	}
+	mtimes := map[string]int64{}
+	for path := range contents {
+		mtimes[path] = 100
+	}
+	var calls []string
+	writes := map[string]int{}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode rpc: %v", err)
+		}
+		var text string
+		switch req.Params.Name {
+		case "list_files":
+			calls = append(calls, "list_files")
+			var entries []map[string]any
+			for path, mtime := range mtimes {
+				entries = append(entries, map[string]any{"path": path, "mtime": mtime})
+			}
+			raw, _ := json.Marshal(entries)
+			text = string(raw)
+		case "read_file":
+			path := req.Params.Arguments["path"].(string)
+			calls = append(calls, "read:"+path)
+			text = string(contents[path])
+		case "write_file":
+			path := req.Params.Arguments["path"].(string)
+			calls = append(calls, "write:"+path)
+			writes[path]++
+			contents[path] = []byte(req.Params.Arguments["content"].(string))
+			mtimes[path]++
+			text = "File written successfully"
+		default:
+			t.Errorf("unexpected tool %s", req.Params.Name)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"result":  map[string]any{"content": []map[string]any{{"type": "text", "text": text}}},
+		})
+	}))
+	defer server.Close()
+
+	srv := settings.Server{URL: server.URL, Token: "test"}
+	home := t.TempDir()
+	stateDir := harness.StateDir(home, srv.URL, "slim")
+
+	for target, data := range map[string][]byte{
+		".agents/AGENTS.md":                []byte(agentsBody),
+		".agents/profiles/general/rule.md": []byte(ruleBody),
+		".agents/profiles/head/note.md":    []byte(noteBody),
+	} {
+		full := filepath.Join(home, filepath.FromSlash(target))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := harness.SaveComposition(stateDir, setupRaw); err != nil {
+		t.Fatal(err)
+	}
+	state := &harness.StateFile{
+		SetupSHA256: harness.Sha256Hex(setupRaw),
+		SetupMtime:  100,
+		BlockMtimes: map[string]int64{".profiles/general/rule.md": 100},
+		Files: map[string]harness.FileState{
+			".agents/AGENTS.md": {
+				Source: "composition", SHA256: harness.Sha256Hex([]byte(agentsBody)),
+			},
+			".agents/profiles/general/rule.md": {
+				Source: ".profiles/general/rule.md", SHA256: harness.Sha256Hex([]byte(ruleBody)), VaultMtime: 100,
+			},
+			".agents/profiles/head/note.md": {
+				Source: ".profiles/head/note.md", SHA256: harness.Sha256Hex([]byte(noteBody)), VaultMtime: 100,
+			},
+		},
+	}
+	if err := harness.SaveState(stateDir, state); err != nil {
+		t.Fatal(err)
+	}
+
+	calls = nil
+	if err := runPull(srv, home, stateDir, "slim", false, nil); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	if len(calls) != 1 || calls[0] != "list_files" {
+		t.Errorf("clean pull calls = %v, want [list_files]", calls)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents/backups")); !os.IsNotExist(err) {
+		t.Errorf("clean pull created a backup directory: %v", err)
+	}
+
+	calls = nil
+	if err := runPush(srv, home, stateDir, "slim", false, nil); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	if len(calls) != 1 || calls[0] != "list_files" {
+		t.Errorf("clean push calls = %v, want [list_files]", calls)
+	}
+
+	edited := []byte("# Note edited locally\n")
+	if err := os.WriteFile(filepath.Join(home, ".agents/profiles/head/note.md"), edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	if err := runPush(srv, home, stateDir, "slim", false, nil); err != nil {
+		t.Fatalf("push edited: %v", err)
+	}
+	if len(calls) != 2 || calls[0] != "list_files" || calls[1] != "write:.profiles/head/note.md" {
+		t.Errorf("edited push calls = %v, want [list_files write:.profiles/head/note.md]", calls)
+	}
+	if writes[".profiles/general/rule.md"] != 0 {
+		t.Errorf("unchanged rule was rewritten %d times", writes[".profiles/general/rule.md"])
 	}
 }

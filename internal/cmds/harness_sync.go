@@ -95,29 +95,39 @@ func harnessSync(args []string) error {
 		return err
 	}
 
-	vault := fetchVaultFiles(srv, files)
+	tracker := newVaultTracker(srv)
+	vault := tracker.fetchHashes(files, state)
 	local := readLocalFiles(home, files)
-	setupRaw, setupErr := readVaultFile(srv, setupDocPath(name))
 
 	statuses := classify(files, state, local, vault)
+	setupPath := setupDocPath(name)
 	setupStatus := "in-sync"
-	if setupErr != nil {
+	var vaultSetupHash string
+	if tracker.unchanged(setupPath, state.SetupMtime, state.SetupSHA256) {
+		vaultSetupHash = state.SetupSHA256
+	} else if setupRaw, setupErr := tracker.read(setupPath); setupErr != nil {
 		setupStatus = "unavailable: " + firstLine([]byte(setupErr.Error()))
 	} else {
-		setupHash := harness.Sha256Hex(setupRaw)
+		vaultSetupHash = harness.Sha256Hex(setupRaw)
+	}
+	if setupStatus == "in-sync" && vaultSetupHash != "" {
 		localSetup, err := os.ReadFile(harness.SetupPath(stateDir))
 		if err != nil {
 			return fmt.Errorf("read cached setup.json: %w", err)
 		}
 		localHash := harness.Sha256Hex(localSetup)
 		switch {
-		case setupHash == localHash:
-		case state.SetupSHA256 == "" || state.SetupSHA256 == setupHash:
+		case vaultSetupHash == localHash:
+		case state.SetupSHA256 == "" || state.SetupSHA256 == vaultSetupHash:
 			setupStatus = "vault-only-change"
 		case state.SetupSHA256 == localHash:
 			setupStatus = "local-only-change"
 		default:
 			setupStatus = "conflict"
+		}
+		if vaultSetupHash == state.SetupSHA256 && tracker.mtime(setupPath) > 0 && state.SetupMtime != tracker.mtime(setupPath) {
+			state.SetupMtime = tracker.mtime(setupPath)
+			_ = harness.SaveState(stateDir, state)
 		}
 	}
 
@@ -138,6 +148,25 @@ func harnessSync(args []string) error {
 	}
 
 	reportSync(name, statuses, setupStatus)
+
+	updated := false
+	for _, s := range statuses {
+		if s.Status != "in-sync" || s.Source == "composition" {
+			continue
+		}
+		if entry, ok := state.Files[s.Target]; ok {
+			if m := tracker.mtime(s.Source); m > 0 && entry.VaultMtime != m {
+				entry.VaultMtime = m
+				state.Files[s.Target] = entry
+				updated = true
+			}
+		}
+	}
+	if updated {
+		if err := harness.SaveState(stateDir, state); err != nil {
+			return err
+		}
+	}
 
 	if len(takeLocalSet) == 0 && len(takeVaultSet) == 0 {
 		return nil
@@ -227,13 +256,26 @@ func fetchComposition(srv settings.Server, name, stateDir string) (*harness.Comp
 // runPull downloads vault content to local targets. only != nil restricts the
 // sync to those targets (used by sync --take-vault).
 func runPull(srv settings.Server, home, stateDir, name string, force bool, only map[string]bool) error {
-	comp, _, err := fetchComposition(srv, name, stateDir)
-	if err != nil {
-		return err
-	}
 	state, err := harness.LoadState(stateDir)
 	if err != nil {
 		return err
+	}
+	tracker := newVaultTracker(srv)
+	setupPath := setupDocPath(name)
+
+	var comp *harness.Composition
+	var setupRaw []byte
+	if tracker.unchanged(setupPath, state.SetupMtime, state.SetupSHA256) {
+		if cached, cacheErr := harness.LoadComposition(stateDir); cacheErr == nil {
+			comp = cached
+			setupRaw, _ = os.ReadFile(harness.SetupPath(stateDir))
+		}
+	}
+	if comp == nil {
+		comp, setupRaw, err = fetchComposition(srv, name, stateDir)
+		if err != nil {
+			return err
+		}
 	}
 	files, err := harness.SyncFiles(*comp)
 	if err != nil {
@@ -254,7 +296,14 @@ func runPull(srv settings.Server, home, stateDir, name string, force bool, only 
 			}
 			entry, known := state.Files[f.Target]
 			localHash, exists := local[f.Target]
-			if known && exists && localHash != entry.SHA256 {
+			if !known || !exists || localHash == entry.SHA256 {
+				continue
+			}
+			if tracker.unchanged(f.Source, entry.VaultMtime, entry.SHA256) {
+				blocked = append(blocked, f.Target+" (local changes)")
+				continue
+			}
+			if vaultHash, ok := tracker.hash(f.Source); !ok || vaultHash != localHash {
 				blocked = append(blocked, f.Target+" (local changes)")
 			}
 		}
@@ -263,14 +312,35 @@ func runPull(srv settings.Server, home, stateDir, name string, force bool, only 
 		}
 	}
 
-	// Block sources feed the regenerated agents file.
-	sources := map[string]string{}
-	for _, source := range harness.BlockSources(*comp) {
-		data, err := readVaultFile(srv, source)
-		if err != nil {
-			return fmt.Errorf("read block source %s: %w", source, err)
+	agentsTarget := ""
+	for _, f := range files {
+		if f.Source == "composition" {
+			agentsTarget = f.Target
+			break
 		}
-		sources[source] = string(data)
+	}
+	blockSources := harness.BlockSources(*comp)
+	blocksUnchanged := agentsTarget != "" && state.BlockMtimes != nil && len(state.BlockMtimes) == len(blockSources)
+	for _, source := range blockSources {
+		if m := tracker.mtime(source); m <= 0 || m != state.BlockMtimes[source] {
+			blocksUnchanged = false
+			break
+		}
+	}
+	_, agentsKnown := state.Files[agentsTarget]
+	agentsUpToDate := blocksUnchanged && agentsKnown && local[agentsTarget] != "" &&
+		local[agentsTarget] == state.Files[agentsTarget].SHA256
+
+	var sources map[string]string
+	if !agentsUpToDate {
+		sources = map[string]string{}
+		for _, source := range blockSources {
+			data, err := tracker.read(source)
+			if err != nil {
+				return fmt.Errorf("read block source %s: %w", source, err)
+			}
+			sources[source] = string(data)
+		}
 	}
 
 	var changes []harness.Change
@@ -278,23 +348,54 @@ func runPull(srv settings.Server, home, stateDir, name string, force bool, only 
 	if newState.Files == nil {
 		newState.Files = map[string]harness.FileState{}
 	}
+	newState.BlockMtimes = map[string]int64{}
+	for _, source := range blockSources {
+		if m := tracker.mtime(source); m > 0 {
+			newState.BlockMtimes[source] = m
+		}
+	}
+	newState.SetupSHA256 = harness.Sha256Hex(setupRaw)
+	newState.SetupMtime = tracker.mtime(setupPath)
+
 	for _, f := range files {
 		if only != nil && !only[f.Target] {
 			continue
 		}
+		entry, known := state.Files[f.Target]
+		localHash, localExists := local[f.Target]
+
+		if f.Source == "composition" && agentsUpToDate {
+			continue
+		}
+		if f.Source != "composition" && known && localExists && localHash == entry.SHA256 &&
+			tracker.unchanged(f.Source, entry.VaultMtime, entry.SHA256) {
+			continue
+		}
+
 		var data []byte
 		if f.Source == "composition" {
 			data = []byte(harness.Materialize(*comp, sources))
 		} else {
-			content, err := readVaultFile(srv, f.Source)
+			content, err := tracker.read(f.Source)
 			if err != nil {
 				fmt.Printf("missing in vault, skipped: %s\n", f.Source)
 				continue
 			}
 			data = content
 		}
+		dataHash := harness.Sha256Hex(data)
+		fileState := harness.FileState{
+			Source:     f.Source,
+			SHA256:     dataHash,
+			Mode:       fmt.Sprintf("%04o", fileMode(f.Target)),
+			VaultMtime: tracker.mtime(f.Source),
+		}
+		if localExists && localHash == dataHash {
+			newState.Files[f.Target] = fileState
+			continue
+		}
 		action := "create"
-		if _, ok := local[f.Target]; ok {
+		if localExists {
 			action = "replace"
 		}
 		changes = append(changes, harness.Change{
@@ -303,18 +404,8 @@ func runPull(srv settings.Server, home, stateDir, name string, force bool, only 
 			Content: data,
 			Mode:    fileMode(f.Target),
 		})
-		newState.Files[f.Target] = harness.FileState{
-			Source: f.Source,
-			SHA256: harness.Sha256Hex(data),
-			Mode:   fmt.Sprintf("%04o", fileMode(f.Target)),
-		}
+		newState.Files[f.Target] = fileState
 	}
-
-	setupRaw, err := readVaultFile(srv, setupDocPath(name))
-	if err != nil {
-		return err
-	}
-	newState.SetupSHA256 = harness.Sha256Hex(setupRaw)
 
 	if len(changes) == 0 {
 		fmt.Println("Already up to date.")
@@ -358,7 +449,7 @@ func runPush(srv settings.Server, home, stateDir, name string, force bool, only 
 		return errors.New("push needs a previous pull or install (empty state)")
 	}
 
-	vault := fetchVaultFiles(srv, files)
+	tracker := newVaultTracker(srv)
 	local := readLocalFiles(home, files)
 
 	if !force {
@@ -374,7 +465,7 @@ func runPush(srv settings.Server, home, stateDir, name string, force bool, only 
 			if !known {
 				continue
 			}
-			if vaultHash, exists := vault[f.Target]; exists && vaultHash != entry.SHA256 {
+			if vaultHash, exists := tracker.fileHash(f, entry); exists && vaultHash != entry.SHA256 {
 				blocked = append(blocked, f.Target+" (vault changes)")
 			}
 		}
@@ -384,6 +475,7 @@ func runPush(srv settings.Server, home, stateDir, name string, force bool, only 
 	}
 
 	newState := *state
+	unchanged := 0
 	for _, f := range files {
 		if only != nil && !only[f.Target] {
 			continue
@@ -396,37 +488,67 @@ func runPush(srv settings.Server, home, stateDir, name string, force bool, only 
 			fmt.Printf("missing locally, skipped: %s\n", f.Target)
 			continue
 		}
-		data, _ := os.ReadFile(filepath.Join(home, filepath.FromSlash(f.Target)))
+		entry, known := state.Files[f.Target]
+		if known && localHash == entry.SHA256 {
+			unchanged++
+			continue
+		}
+		if vaultHash, ok := tracker.fileHash(f, entry); ok && vaultHash == localHash {
+			unchanged++
+			newState.Files[f.Target] = harness.FileState{
+				Source:     f.Source,
+				SHA256:     localHash,
+				Mode:       fmt.Sprintf("%04o", fileMode(f.Target)),
+				VaultMtime: tracker.mtime(f.Source),
+			}
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(f.Target)))
+		if err != nil {
+			return fmt.Errorf("read %s: %w", f.Target, err)
+		}
 		if err := writeVaultFile(srv, f.Source, data); err != nil {
 			return fmt.Errorf("push %s: %w", f.Source, err)
 		}
 		fmt.Printf("pushed: %s -> %s\n", f.Target, f.Source)
+		// VaultMtime is left unset: the write bumped the vault mtime, so the
+		// next sync refreshes it once.
 		newState.Files[f.Target] = harness.FileState{
 			Source: f.Source,
 			SHA256: localHash,
 			Mode:   fmt.Sprintf("%04o", fileMode(f.Target)),
 		}
 	}
+	if unchanged > 0 {
+		fmt.Printf("unchanged, skipped: %d\n", unchanged)
+	}
 
 	// Push the setup document if the cached copy diverged from the vault.
-	setupRaw, err := readVaultFile(srv, setupDocPath(name))
-	if err != nil {
-		return fmt.Errorf("read setup document: %w", err)
-	}
+	setupPath := setupDocPath(name)
 	localSetup, err := os.ReadFile(harness.SetupPath(stateDir))
 	if err != nil {
 		return fmt.Errorf("read cached setup.json: %w", err)
 	}
-	if harness.Sha256Hex(localSetup) != harness.Sha256Hex(setupRaw) {
-		if state.SetupSHA256 != "" && harness.Sha256Hex(setupRaw) != state.SetupSHA256 && !force {
-			return refusal("vault", []string{setupDocPath(name) + " (vault changes)"})
+	localSetupHash := harness.Sha256Hex(localSetup)
+	vaultSetupHash := ""
+	if tracker.unchanged(setupPath, state.SetupMtime, state.SetupSHA256) {
+		vaultSetupHash = state.SetupSHA256
+	} else if raw, readErr := tracker.read(setupPath); readErr == nil {
+		vaultSetupHash = harness.Sha256Hex(raw)
+	}
+	if localSetupHash != vaultSetupHash {
+		if state.SetupSHA256 != "" && vaultSetupHash != "" && vaultSetupHash != state.SetupSHA256 && !force {
+			return refusal("vault", []string{setupPath + " (vault changes)"})
 		}
-		if err := writeVaultFile(srv, setupDocPath(name), localSetup); err != nil {
+		if err := writeVaultFile(srv, setupPath, localSetup); err != nil {
 			return fmt.Errorf("push setup document: %w", err)
 		}
-		fmt.Printf("pushed: setup.json -> %s\n", setupDocPath(name))
+		fmt.Printf("pushed: setup.json -> %s\n", setupPath)
+		newState.SetupMtime = 0
+	} else {
+		newState.SetupMtime = tracker.mtime(setupPath)
 	}
-	newState.SetupSHA256 = harness.Sha256Hex(localSetup)
+	newState.SetupSHA256 = localSetupHash
 
 	return harness.SaveState(stateDir, &newState)
 }
@@ -563,19 +685,81 @@ func isSetupDocPath(path string) bool {
 			!strings.Contains(strings.TrimSuffix(strings.TrimPrefix(path, ".harness/"), "/setup"), "/"))
 }
 
-// fetchVaultFiles downloads every sync file's vault content keyed by target.
-// Missing vault files are omitted from the map.
-func fetchVaultFiles(srv settings.Server, files []harness.SyncFile) map[string]string {
+// vaultTracker fetches the vault's path -> mtime index once per command and
+// memoizes read_file calls. A FileState.VaultMtime matching the index proves
+// the vault content still equals the recorded base SHA256, so no content read
+// is needed for unchanged files.
+type vaultTracker struct {
+	srv    settings.Server
+	mtimes map[string]int64
+	reads  map[string][]byte
+}
+
+func newVaultTracker(srv settings.Server) *vaultTracker {
+	t := &vaultTracker{
+		srv:   srv,
+		reads: map[string][]byte{},
+	}
+	if mtimes, err := vaultFileIndex(srv); err == nil {
+		t.mtimes = mtimes
+	}
+	return t
+}
+
+func (t *vaultTracker) mtime(path string) int64 {
+	if t.mtimes == nil {
+		return 0
+	}
+	return t.mtimes[path]
+}
+
+func (t *vaultTracker) unchanged(path string, baseMtime int64, baseHash string) bool {
+	if baseMtime <= 0 || baseHash == "" || t.mtimes == nil {
+		return false
+	}
+	mtime, ok := t.mtimes[path]
+	return ok && mtime == baseMtime
+}
+
+func (t *vaultTracker) read(path string) ([]byte, error) {
+	if data, ok := t.reads[path]; ok {
+		return data, nil
+	}
+	data, err := readVaultFile(t.srv, path)
+	if err != nil {
+		return nil, err
+	}
+	t.reads[path] = data
+	return data, nil
+}
+
+func (t *vaultTracker) hash(path string) (string, bool) {
+	data, err := t.read(path)
+	if err != nil {
+		return "", false
+	}
+	return harness.Sha256Hex(data), true
+}
+
+func (t *vaultTracker) fileHash(f harness.SyncFile, entry harness.FileState) (string, bool) {
+	if t.unchanged(f.Source, entry.VaultMtime, entry.SHA256) {
+		return entry.SHA256, true
+	}
+	return t.hash(f.Source)
+}
+
+// fetchHashes returns vault content hashes keyed by target, reading content
+// only for files whose vault mtime diverged from the sync base.
+func (t *vaultTracker) fetchHashes(files []harness.SyncFile, state *harness.StateFile) map[string]string {
 	out := map[string]string{}
 	for _, f := range files {
 		if f.Source == "composition" {
 			continue
 		}
-		data, err := readVaultFile(srv, f.Source)
-		if err != nil {
-			continue
+		entry := state.Files[f.Target]
+		if h, ok := t.fileHash(f, entry); ok {
+			out[f.Target] = h
 		}
-		out[f.Target] = harness.Sha256Hex(data)
 	}
 	return out
 }
