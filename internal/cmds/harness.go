@@ -55,10 +55,11 @@ func harnessInstall(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv, err := s.Resolve(*serverRef)
+	serverKey, err := s.ResolveKey(*serverRef)
 	if err != nil {
 		return err
 	}
+	srv := s.Servers[serverKey]
 
 	downloadURL, err := harnessDownloadLink(srv, name)
 	if err != nil {
@@ -75,24 +76,32 @@ func harnessInstall(args []string) error {
 	if err != nil {
 		return err
 	}
+	canonical := normalizeSetupName(name)
+	stateDir := harness.StateDir(home, srv.URL, canonical)
 
 	manifest, changes, hookFragments, err := harness.Plan(zipPath, home)
 	if err != nil {
 		return err
 	}
+	archivePlan := harness.PlanArchive(home, canonical, changes)
 
 	harness.SortTargets(changes)
 	harness.Report(changes, home, hookFragments, manifest.ReplaceHookCommands)
+	harness.ReportArchive(archivePlan)
 
 	pending := 0
+	unlinked := 0
 	for _, c := range changes {
 		if c.Action != "unchanged" {
 			pending++
 		}
+		if !harness.IsPayloadLink(filepath.Join(home, filepath.FromSlash(c.Target)), stateDir) {
+			unlinked++
+		}
 	}
-	if pending == 0 && len(hookFragments) == 0 && len(manifest.ReplaceHookCommands) == 0 {
+	if pending == 0 && unlinked == 0 && len(hookFragments) == 0 && len(manifest.ReplaceHookCommands) == 0 {
 		fmt.Println("Already installed; no changes.")
-		return nil
+		return recordDefaultHarness(s, serverKey, canonical)
 	}
 
 	if !*yes {
@@ -105,16 +114,34 @@ func harnessInstall(args []string) error {
 		}
 	}
 
-	backup, err := harness.Apply(home, changes, hookFragments, manifest.ReplaceHookCommands)
+	backup, err := harness.ApplyWithOptions(home, changes, hookFragments, manifest.ReplaceHookCommands, &harness.ApplyOptions{
+		StateDir: stateDir,
+		Link:     true,
+		Archive:  archivePlan,
+	})
 	if err != nil {
 		return fmt.Errorf("install failed: %w", err)
 	}
-	if backup != "" {
+	if backup != "" && !archivePlan.HasChanges() {
 		fmt.Printf("Backups: %s\n", backup)
 	}
-	if err := saveInstallState(srv, name, home); err != nil {
+	if archivePlan.HasChanges() {
+		fmt.Printf("Archived replaced/unrelated files to %s\n", backup)
+	}
+	if err := saveInstallState(srv, canonical, home); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: sync state not saved (pull/push unavailable until a pull): %v\n", err)
 	}
+	return recordDefaultHarness(s, serverKey, canonical)
+}
+
+func recordDefaultHarness(s *settings.Settings, serverKey, name string) error {
+	srv := s.Servers[serverKey]
+	srv.Harness = name
+	s.Servers[serverKey] = srv
+	if err := s.Save(); err != nil {
+		return err
+	}
+	fmt.Printf("Default harness for %s: %s (pull/push/sync can omit the name)\n", serverKey, name)
 	return nil
 }
 

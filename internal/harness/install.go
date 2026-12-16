@@ -115,11 +115,13 @@ func Plan(zipPath, home string) (*Manifest, []Change, []string, error) {
 		mode, _ := strconv.ParseUint(item.Mode, 8, 32)
 		dest := filepath.Join(home, filepath.FromSlash(item.Target))
 		action := "create"
+		if _, err := os.Lstat(dest); err == nil {
+			action = "replace"
+		}
 		if info, err := os.Stat(dest); err == nil {
 			if info.IsDir() {
 				return nil, nil, nil, fmt.Errorf("destination is not a file: %s", dest)
 			}
-			action = "replace"
 			if existing, err := os.ReadFile(dest); err == nil &&
 				string(existing) == string(content) && info.Mode().Perm() == os.FileMode(mode) {
 				action = "unchanged"
@@ -170,12 +172,16 @@ func validTarget(target string) bool {
 
 func checkParents(home, relative string) error {
 	current := home
-	for _, part := range strings.Split(relative, "/") {
+	parts := strings.Split(relative, "/")
+	for i, part := range parts {
 		current = filepath.Join(current, part)
 		if info, err := os.Lstat(current); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if i == len(parts)-1 {
+				break
+			}
 			return fmt.Errorf("symlink in path: %s", current)
 		}
-		if current != filepath.Join(home, filepath.FromSlash(relative)) {
+		if i < len(parts)-1 {
 			if info, err := os.Stat(current); err == nil && !info.IsDir() {
 				return fmt.Errorf("parent is not a directory: %s", current)
 			}
@@ -199,34 +205,132 @@ func fileExists(p string) bool {
 	return err == nil
 }
 
+// ApplyOptions controls linked installs: payload files are stored under
+// StateDir/payload and home targets become symlinks to them. Replaced files,
+// converted plain files, and config backups move into Archive when provided.
+type ApplyOptions struct {
+	StateDir string
+	Link     bool
+	Archive  *ArchivePlan
+}
+
 // Apply writes changed files (backing up replaced ones under
 // ~/.agents/backups) and merges kimi hook fragments into the Kimi config.
 func Apply(home string, changes []Change, hookFragments []string, replaceCommands []string) (string, error) {
+	return ApplyWithOptions(home, changes, hookFragments, replaceCommands, nil)
+}
+
+// ApplyWithOptions applies changes either as plain files or as symlinks into
+// StateDir/payload, then merges kimi hook fragments into ~/.kimi-code/config.toml.
+func ApplyWithOptions(home string, changes []Change, hookFragments []string, replaceCommands []string, opts *ApplyOptions) (string, error) {
 	backup := ""
-	for _, c := range changes {
-		if c.Action == "unchanged" {
-			continue
+	linked := opts != nil && opts.Link && opts.StateDir != ""
+	archiveDir := ""
+	if opts != nil && opts.Archive.HasChanges() {
+		var err error
+		archiveDir, err = reserveArchiveDir(opts.Archive.Dir)
+		if err != nil {
+			return "", err
 		}
+		for _, rel := range opts.Archive.Unrelated {
+			cleanRel := strings.TrimSuffix(rel, "/")
+			src := filepath.Join(home, filepath.FromSlash(cleanRel))
+			if err := moveIntoArchive(archiveDir, src, cleanRel); err != nil {
+				return "", fmt.Errorf("archive unrelated %s: %w", rel, err)
+			}
+		}
+	}
+
+	for _, c := range changes {
 		dest := filepath.Join(home, filepath.FromSlash(c.Target))
 		if err := checkParents(home, c.Target); err != nil {
 			return backup, err
 		}
-		if c.Action == "replace" {
-			var err error
-			backup, err = backupFile(home, backup, c.Target)
-			if err != nil {
+		if linked {
+			payload := PayloadPath(opts.StateDir, c.Target)
+			alreadyLinked := IsPayloadLink(dest, opts.StateDir)
+			if c.Action == "unchanged" && alreadyLinked {
+				continue
+			}
+			if archiveDir != "" {
+				if _, err := os.Lstat(dest); err == nil {
+					if err := archiveExisting(archiveDir, dest, c.Target, opts.StateDir); err != nil {
+						return backup, err
+					}
+				}
+			} else if c.Action == "replace" {
+				var err error
+				backup, err = backupFile(home, backup, c.Target)
+				if err != nil {
+					return backup, err
+				}
+			}
+			if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 				return backup, err
 			}
+			if err := writeAtomic(payload, c.Content, c.Mode); err != nil {
+				return backup, err
+			}
+			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+				return backup, err
+			}
+			if err := os.Symlink(payload, dest); err != nil {
+				if err := writeAtomic(dest, c.Content, c.Mode); err != nil {
+					return backup, err
+				}
+			}
+			fmt.Printf("%s (linked): %s\n", c.Action, dest)
+			continue
 		}
-		if err := writeAtomic(dest, c.Content, c.Mode); err != nil {
+
+		if c.Action == "unchanged" {
+			continue
+		}
+		if c.Action == "replace" {
+			if archiveDir != "" {
+				if err := archiveExisting(archiveDir, dest, c.Target, ""); err != nil {
+					return backup, err
+				}
+			} else {
+				var err error
+				backup, err = backupFile(home, backup, c.Target)
+				if err != nil {
+					return backup, err
+				}
+			}
+		}
+		writeDest := dest
+		if opts != nil && opts.StateDir != "" && IsPayloadLink(dest, opts.StateDir) {
+			writeDest = PayloadPath(opts.StateDir, c.Target)
+		}
+		if err := writeAtomic(writeDest, c.Content, c.Mode); err != nil {
 			return backup, err
 		}
 		fmt.Printf("%s: %s\n", c.Action, dest)
 	}
 
+	archiveDirOut := archiveDir
+	if archiveDirOut == "" {
+		archiveDirOut = backup
+	}
 	var err error
-	backup, err = mergeKimiHooks(home, hookFragments, replaceCommands, backup)
-	return backup, err
+	archiveDirOut, err = mergeKimiHooks(home, hookFragments, replaceCommands, archiveDirOut)
+	if archiveDir != "" && archiveDirOut != archiveDir {
+		return archiveDir, err
+	}
+	return archiveDirOut, err
+}
+
+func reserveArchiveDir(dir string) (string, error) {
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return dir, nil
+	}
+	for i := 1; ; i++ {
+		candidate := fmt.Sprintf("%s-%d", dir, i)
+		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+			return candidate, nil
+		}
+	}
 }
 
 func writeAtomic(dest string, content []byte, mode os.FileMode) error {

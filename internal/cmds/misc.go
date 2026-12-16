@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 
 	"github.com/ruf-dev/artel/internal/settings"
 )
@@ -31,12 +32,9 @@ func Logout(args []string) error {
 	if err != nil {
 		return err
 	}
-	ref := *serverRef
-	if ref == "" {
-		ref = s.DefaultServer
-	}
-	if _, ok := s.Servers[ref]; !ok {
-		return fmt.Errorf("server %q is not logged in", ref)
+	ref, err := s.ResolveKey(*serverRef)
+	if err != nil {
+		return err
 	}
 	delete(s.Servers, ref)
 	if s.DefaultServer == ref {
@@ -100,10 +98,10 @@ func firstLine(data []byte) string {
 	return string(line)
 }
 
-// Server implements `artel server list|default`.
+// Server implements `artel server list|default|set --default`.
 func Server(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: artel server <list|default> [url]")
+		return fmt.Errorf("usage: artel server <list|set --default <name>|default <name>>")
 	}
 	s, err := settings.Load()
 	if err != nil {
@@ -115,29 +113,54 @@ func Server(args []string) error {
 			fmt.Println("No servers. Run `artel login`.")
 			return nil
 		}
-		for key, srv := range s.Servers {
+		keys := make([]string, 0, len(s.Servers))
+		for key := range s.Servers {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			srv := s.Servers[key]
 			mark := "  "
 			if key == s.DefaultServer {
 				mark = "* "
 			}
-			fmt.Printf("%s%s (%s)\n", mark, key, srv.URL)
+			harnessNote := ""
+			if srv.Harness != "" {
+				harnessNote = fmt.Sprintf(" [harness: %s]", srv.Harness)
+			}
+			fmt.Printf("%s%s (%s)%s\n", mark, key, srv.URL, harnessNote)
 		}
 		return nil
 	case "default":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: artel server default <url>")
+			return fmt.Errorf("usage: artel server default <name>")
 		}
-		ref := settings.ServerKey(args[1])
-		if _, ok := s.Servers[ref]; !ok {
-			return fmt.Errorf("server %q is not logged in", ref)
-		}
-		s.DefaultServer = ref
-		if err := s.Save(); err != nil {
+		return setDefaultServer(s, args[1])
+	case "set":
+		fs := flag.NewFlagSet("server set", flag.ContinueOnError)
+		def := fs.String("default", "", "server name to make the default")
+		positionals, err := parseInterspersed(fs, args[1:])
+		if err != nil {
 			return err
 		}
-		fmt.Printf("Default server: %s\n", ref)
-		return nil
+		if *def == "" && len(positionals) == 1 {
+			*def = positionals[0]
+		} else if len(positionals) > 0 || *def == "" {
+			return fmt.Errorf("usage: artel server set --default <name>")
+		}
+		return setDefaultServer(s, *def)
 	default:
-		return fmt.Errorf("unknown server command %q: use list or default", args[0])
+		return fmt.Errorf("unknown server command %q: use list, set --default, or default", args[0])
 	}
+}
+
+func setDefaultServer(s *settings.Settings, ref string) error {
+	if err := s.SetDefault(ref); err != nil {
+		return err
+	}
+	if err := s.Save(); err != nil {
+		return err
+	}
+	fmt.Printf("Default server: %s\n", s.DefaultServer)
+	return nil
 }

@@ -46,13 +46,14 @@ Usage:
   artel login [--server-url <url>] [--name <key-name>]   authorize via browser (default: artel.redsock.ru)
   artel logout [--server <name>]                          remove a stored token
   artel whoami [--server <name>]                          verify the stored token
-  artel server list                                      list logged-in servers (* = default)
-  artel server default <url>                             set the default server
+  artel server list                                       list logged-in servers (* = default)
+  artel server set --default <name>                       set the default server
+  artel server default <name>                             alias for server set --default
   artel harness list [--server <name>]                    list Harness setups in the vault
-  artel harness install <name> [--server <name>] [--yes]  download a Harness setup ZIP and install it
-  artel harness pull <name> [--server <name>] [--force]   fetch setup + files from the vault
-  artel harness push <name> [--server <name>] [--force]   upload local files + setup to the vault
-  artel harness sync <name> [--take-local|--take-vault]  show per-file vault/local divergence
+  artel harness install <name> [--server <name>] [--yes]  install a Harness setup as symlinks, archiving replaced/unrelated files
+  artel harness pull [name] [--server <name>] [--force]   fetch setup + files from the vault (default: installed harness)
+  artel harness push [name] [--server <name>] [--force]   upload local files + setup to the vault (default: installed harness)
+  artel harness sync [name] [--take-local|--take-vault]  show per-file vault/local divergence (default: installed harness)
   artel version                                          print version
 
 Tokens are stored in ~/.artel/settings.json (0600).

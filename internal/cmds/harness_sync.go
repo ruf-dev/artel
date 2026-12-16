@@ -23,7 +23,7 @@ import (
 	"github.com/ruf-dev/artel/internal/settings"
 )
 
-// harnessPull implements `artel harness pull <name> [--force]`.
+// harnessPull implements `artel harness pull [name] [--force]`.
 func harnessPull(args []string) error {
 	fs := flag.NewFlagSet("harness pull", flag.ContinueOnError)
 	serverRef, force, err := syncFlags(fs)
@@ -34,12 +34,8 @@ func harnessPull(args []string) error {
 	if err != nil {
 		return err
 	}
-	name, err := setupNameArg(positionals)
-	if err != nil {
-		return err
-	}
 
-	srv, home, stateDir, err := syncContext(*serverRef, name)
+	srv, home, stateDir, name, err := syncContext(*serverRef, positionals)
 	if err != nil {
 		return err
 	}
@@ -47,7 +43,7 @@ func harnessPull(args []string) error {
 	return runPull(srv, home, stateDir, name, *force, nil)
 }
 
-// harnessPush implements `artel harness push <name> [--force]`.
+// harnessPush implements `artel harness push [name] [--force]`.
 func harnessPush(args []string) error {
 	fs := flag.NewFlagSet("harness push", flag.ContinueOnError)
 	serverRef, force, err := syncFlags(fs)
@@ -58,12 +54,8 @@ func harnessPush(args []string) error {
 	if err != nil {
 		return err
 	}
-	name, err := setupNameArg(positionals)
-	if err != nil {
-		return err
-	}
 
-	srv, home, stateDir, err := syncContext(*serverRef, name)
+	srv, home, stateDir, name, err := syncContext(*serverRef, positionals)
 	if err != nil {
 		return err
 	}
@@ -71,7 +63,7 @@ func harnessPush(args []string) error {
 	return runPush(srv, home, stateDir, name, *force, nil)
 }
 
-// harnessSync implements `artel harness sync <name> [--take-local|--take-vault]`.
+// harnessSync implements `artel harness sync [name] [--take-local|--take-vault]`.
 func harnessSync(args []string) error {
 	fs := flag.NewFlagSet("harness sync", flag.ContinueOnError)
 	serverRef := serverRefFlag(fs)
@@ -84,12 +76,8 @@ func harnessSync(args []string) error {
 	if *takeLocal && *takeVault {
 		return errors.New("--take-local and --take-vault are mutually exclusive")
 	}
-	name, err := setupNameArg(positionals)
-	if err != nil {
-		return err
-	}
 
-	srv, home, stateDir, err := syncContext(*serverRef, name)
+	srv, home, stateDir, name, err := syncContext(*serverRef, positionals)
 	if err != nil {
 		return err
 	}
@@ -168,11 +156,17 @@ func syncFlags(fs *flag.FlagSet) (*string, *bool, error) {
 	return serverRef, force, nil
 }
 
-func setupNameArg(positionals []string) (string, error) {
-	if len(positionals) != 1 {
-		return "", errors.New("usage: artel harness pull|push|sync <name>")
+func setupNameArg(positionals []string, fallback string) (string, error) {
+	if len(positionals) == 1 {
+		return normalizeSetupName(positionals[0]), nil
 	}
-	return normalizeSetupName(positionals[0]), nil
+	if len(positionals) == 0 {
+		if fallback != "" {
+			return normalizeSetupName(fallback), nil
+		}
+		return "", errors.New("no harness name given and none recorded for this server; run `artel harness install <name>` first")
+	}
+	return "", errors.New("usage: artel harness pull|push|sync [name]")
 }
 
 // normalizeSetupName maps user-facing names to the canonical state-dir name.
@@ -190,21 +184,25 @@ func setupDocPath(name string) string {
 	return ".harness/" + name + "/setup"
 }
 
-func syncContext(serverRef, name string) (settings.Server, string, string, error) {
+func syncContext(serverRef string, positionals []string) (settings.Server, string, string, string, error) {
 	s, err := settings.Load()
 	if err != nil {
-		return settings.Server{}, "", "", err
+		return settings.Server{}, "", "", "", err
 	}
 	srv, err := s.Resolve(serverRef)
 	if err != nil {
-		return settings.Server{}, "", "", err
+		return settings.Server{}, "", "", "", err
+	}
+	name, err := setupNameArg(positionals, srv.Harness)
+	if err != nil {
+		return settings.Server{}, "", "", "", err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return settings.Server{}, "", "", err
+		return settings.Server{}, "", "", "", err
 	}
 	stateDir := harness.StateDir(home, srv.URL, name)
-	return srv, home, stateDir, nil
+	return srv, home, stateDir, name, nil
 }
 
 // fetchComposition downloads and caches the setup document.
@@ -321,7 +319,7 @@ func runPull(srv settings.Server, home, stateDir, name string, force bool, only 
 	if len(changes) == 0 {
 		fmt.Println("Already up to date.")
 	} else {
-		backup, err := harness.Apply(home, changes, nil, nil)
+		backup, err := harness.ApplyWithOptions(home, changes, nil, nil, &harness.ApplyOptions{StateDir: stateDir})
 		if err != nil {
 			return fmt.Errorf("pull failed: %w", err)
 		}
@@ -513,7 +511,7 @@ func reportSync(name string, statuses []fileStatus, setupStatus string) {
 	fmt.Printf("in-sync: %d, local-only: %d, vault-only: %d, conflict: %d, missing: %d\n",
 		counts["in-sync"], counts["local-only-change"], counts["vault-only-change"],
 		counts["conflict"], counts["missing-local"]+counts["missing-vault"])
-	fmt.Println("resolve with: artel harness sync <name> --take-local | --take-vault")
+	fmt.Println("resolve with: artel harness sync [name] --take-local | --take-vault")
 }
 
 // --- vault IO ---

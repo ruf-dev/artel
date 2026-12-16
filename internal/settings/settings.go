@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const (
@@ -15,8 +17,9 @@ const (
 )
 
 type Server struct {
-	URL   string `json:"url"`
-	Token string `json:"token"`
+	URL     string `json:"url"`
+	Token   string `json:"token"`
+	Harness string `json:"harness,omitempty"`
 }
 
 type Settings struct {
@@ -78,20 +81,75 @@ func (s *Settings) Save() error {
 
 // ServerKey normalizes a user-supplied server reference (URL or bare host) to a map key.
 func ServerKey(ref string) string {
-	return ref
+	ref = strings.TrimSpace(ref)
+	if u, err := url.Parse(ref); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		if u.Path == "" || u.Path == "/" {
+			return u.Host
+		}
+	}
+	return strings.TrimRight(ref, "/")
 }
 
-// Resolve returns the server entry for ref; empty ref means the default server.
-func (s *Settings) Resolve(ref string) (Server, error) {
+// ResolveKey returns the stored map key for ref; empty ref means the default server.
+func (s *Settings) ResolveKey(ref string) (string, error) {
 	if ref == "" {
 		ref = s.DefaultServer
 	}
 	if ref == "" {
-		return Server{}, errors.New("no server: run `artel login` first")
+		return "", errors.New("no server: run `artel login` first")
 	}
-	srv, ok := s.Servers[ref]
-	if !ok {
-		return Server{}, fmt.Errorf("server %q is not logged in; run `artel login --server-url %s`", ref, ref)
+	if _, ok := s.Servers[ref]; ok {
+		return ref, nil
 	}
-	return srv, nil
+	key := ServerKey(ref)
+	if _, ok := s.Servers[key]; ok {
+		return key, nil
+	}
+	wantURL := NormalizeURL(ref)
+	for k, srv := range s.Servers {
+		if NormalizeURL(k) == wantURL || NormalizeURL(srv.URL) == wantURL {
+			return k, nil
+		}
+	}
+	return "", fmt.Errorf("server %q is not logged in; run `artel login --server-url %s`", ref, ref)
+}
+
+// Resolve returns the server entry for ref; empty ref means the default server.
+func (s *Settings) Resolve(ref string) (Server, error) {
+	key, err := s.ResolveKey(ref)
+	if err != nil {
+		return Server{}, err
+	}
+	return s.Servers[key], nil
+}
+
+// SetDefault marks ref (name or URL) as the default server.
+func (s *Settings) SetDefault(ref string) error {
+	key, err := s.ResolveKey(ref)
+	if err != nil {
+		return err
+	}
+	s.DefaultServer = key
+	return nil
+}
+
+// SetHarness records the installed harness name for the server identified by ref.
+func (s *Settings) SetHarness(ref, name string) error {
+	key, err := s.ResolveKey(ref)
+	if err != nil {
+		return err
+	}
+	srv := s.Servers[key]
+	srv.Harness = name
+	s.Servers[key] = srv
+	return nil
+}
+
+// NormalizeURL returns ref as an https URL without a trailing slash.
+func NormalizeURL(ref string) string {
+	ref = strings.TrimRight(strings.TrimSpace(ref), "/")
+	if !strings.HasPrefix(ref, "http://") && !strings.HasPrefix(ref, "https://") {
+		return "https://" + ref
+	}
+	return ref
 }

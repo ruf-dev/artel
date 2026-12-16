@@ -60,6 +60,23 @@ func TestClassify_ThreeWay(t *testing.T) {
 	}
 }
 
+func TestSetupNameArg_FallsBackToInstalledHarness(t *testing.T) {
+	t.Parallel()
+
+	if got, err := setupNameArg(nil, "slim"); err != nil || got != "slim" {
+		t.Errorf("fallback: got %q, err %v", got, err)
+	}
+	if got, err := setupNameArg([]string{"home"}, "slim"); err != nil || got != "home" {
+		t.Errorf("explicit override: got %q, err %v", got, err)
+	}
+	if _, err := setupNameArg(nil, ""); err == nil {
+		t.Error("expected error when neither arg nor installed harness is set")
+	}
+	if _, err := setupNameArg([]string{"a", "b"}, "slim"); err == nil {
+		t.Error("expected usage error for two positional names")
+	}
+}
+
 func TestClassify_NewFileIdenticalBothSides(t *testing.T) {
 	t.Parallel()
 
