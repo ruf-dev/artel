@@ -99,6 +99,10 @@ func SyncFiles(c Composition) ([]SyncFile, error) {
 			target = profilesTarget + "/" + strings.TrimPrefix(profile, ".profiles/")
 		case strings.HasPrefix(profile, ".machine-facts/"):
 			target = ".agents/" + profile
+		case strings.HasPrefix(profile, ".skills/"):
+			// Auxiliary (non-SKILL.md) skill file synced alongside its skill;
+			// profileTargets may still remap it.
+			target = skillsTarget + "/" + strings.TrimPrefix(profile, ".skills/")
 		default:
 			return nil, fmt.Errorf("%w: profile %q", ErrInvalidSource, profile)
 		}

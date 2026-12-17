@@ -18,6 +18,7 @@ func slimLikeComposition() Composition {
 			".profiles/common/20-architecture.md",
 			".machine-facts/machine-facts.md",
 			".profiles/head/main.md",
+			".skills/mr-review/grafana_link.py",
 		},
 		ProfileTargets: map[string]string{
 			".profiles/head/main.md": ".agents/HEAD.md",
@@ -54,6 +55,7 @@ func TestSyncFiles_MapsSlimLikeComposition(t *testing.T) {
 		".configs/slim/kimi-hooks.toml":       ".agents/configs/slim/kimi-hooks.toml",
 		".configs/kimi-code.config.toml":      ".kimi-code/config.toml",
 		".profiles/head/main.md":              ".agents/HEAD.md",
+		".skills/mr-review/grafana_link.py":   ".agents/skills/mr-review/grafana_link.py",
 		"composition":                         ".agents/AGENTS.md",
 	}
 	for source, target := range want {
