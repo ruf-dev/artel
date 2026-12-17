@@ -12,6 +12,7 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+	cmds.MaybeWarnUpdate()
 	var err error
 	switch os.Args[1] {
 	case "login":
@@ -26,6 +27,8 @@ func main() {
 		err = cmds.Harness(os.Args[2:])
 	case "version":
 		fmt.Println("artel", cmds.Version)
+	case "self-upgrade":
+		err = cmds.SelfUpgrade(os.Args[2:])
 	case "help", "--help", "-h":
 		usage()
 	default:
@@ -55,6 +58,7 @@ Usage:
   artel harness push [name] [--server <name>] [--force]   upload local files + setup to the vault (default: installed harness)
   artel harness sync [name] [--take-local|--take-vault]  show per-file vault/local divergence (default: installed harness)
   artel version                                          print version
+  artel self-upgrade                                     upgrade to the latest GitHub release (verified by checksum)
 
 Tokens are stored in ~/.artel/settings.json (0600).
 `)
