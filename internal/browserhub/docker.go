@@ -147,6 +147,19 @@ func WriteUserJs(ctx context.Context, containerId, profileDir, content string) e
 	return nil
 }
 
+func ReadVncPassword(ctx context.Context, containerId, profileDir string) (string, error) {
+	path := strings.TrimRight(profileDir, "/") + "/.vncpass.txt"
+	out, err := runDocker(ctx, "", "exec", containerId, "cat", path)
+	if err != nil {
+		return "", err
+	}
+	pass := strings.TrimRight(out, "\r\n")
+	if pass == "" {
+		return "", errors.New("vnc password file is empty")
+	}
+	return pass, nil
+}
+
 func RestartContainer(ctx context.Context, containerId string) error {
 	if _, err := runDocker(ctx, "", "restart", containerId); err != nil {
 		return fmt.Errorf("restart container: %w", err)

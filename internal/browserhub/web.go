@@ -1,6 +1,8 @@
 package browserhub
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
@@ -44,6 +46,14 @@ func handleBrowserList(w http.ResponseWriter, r *http.Request) {
 
 func handleBrowserDetail(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/browsers/")
+	if id, ok := strings.CutSuffix(rest, "/vnc-password"); ok {
+		if id == "" || strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		handleVncPassword(w, r, id)
+		return
+	}
 	if id, ok := strings.CutSuffix(rest, "/open-remote"); ok {
 		if id == "" || strings.Contains(id, "/") {
 			http.NotFound(w, r)
@@ -95,7 +105,36 @@ func handleOpenRemote(w http.ResponseWriter, r *http.Request, ref string) {
 	http.Redirect(w, r, "/browsers/"+url.PathEscape(b.ContainerId)+"?opened=1", http.StatusSeeOther)
 }
 
-var errVncNotPublished = errors.New("VNC port 5900 is not published on this container")
+var (
+	errVncNotPublished = errors.New("VNC port 5900 is not published on this container")
+	loadVncPassword    = defaultVncPassword
+)
+
+func defaultVncPassword(ctx context.Context, ref string) (string, error) {
+	c, err := resolveContainer(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	return ReadVncPassword(ctx, c.Id, c.ProfileDir)
+}
+
+func handleVncPassword(w http.ResponseWriter, r *http.Request, ref string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "method not allowed"})
+		return
+	}
+	pw, err := loadVncPassword(r.Context(), ref)
+	pw = strings.TrimRight(pw, "\r\n")
+	if err != nil || pw == "" {
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "VNC password not available"})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]string{"password": pw})
+}
 
 func openVnc(vncUrl string) error {
 	tool := "xdg-open"
@@ -217,6 +256,11 @@ var pageHead = `
   .btn-primary { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 1.25rem; background: #FF4B3E; color: #fff; text-decoration: none; border: none; border-radius: 999px; padding: 0.6rem 1.25rem; font-size: 0.88rem; font-family: inherit; font-weight: 600; cursor: pointer; box-shadow: var(--glow); }
   .btn-primary:hover { filter: brightness(1.06); }
   .btn-primary.disabled { background: var(--bg-elevated); color: var(--text-3); border: 1px solid var(--border-light); box-shadow: none; cursor: not-allowed; pointer-events: none; }
+  .btn-secondary { display: inline-flex; align-items: center; background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border-light); border-radius: 999px; padding: 0.35rem 0.85rem; font-size: 0.78rem; font-family: inherit; cursor: pointer; }
+  .btn-secondary:hover { border-color: var(--coral-border); color: #fff; }
+  .pass-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+  .pass-value { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.88rem; background: var(--bg-input); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.3rem 0.65rem; min-width: 9.5rem; }
+  .pass-msg { color: #ff8a80; font-size: 0.78rem; display: none; margin-left: 0.25rem; }
   .section-title { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
   .notice { padding: 0.7rem 1rem; border-radius: 0.75rem; margin-bottom: 1rem; font-size: 0.84rem; }
   .notice.ok { background: rgb(74 222 128 / 10%); color: #4ade80; border: 1px solid rgb(74 222 128 / 25%); }
@@ -287,7 +331,87 @@ var detailTpl = template.Must(template.New("detail").Parse(pageHead + `
   </div>
   <div class="tertiary" style="margin-top:0.6rem">VNC port 5900 is not published on this container</div>
   {{end}}
+  <div class="pass-row" id="vnc-pass-box" data-endpoint="/browsers/{{.Browser.ContainerId}}/vnc-password">
+    <span class="muted">Password</span>
+    <span class="pass-value" id="vnc-pass-value">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span>
+    <button type="button" class="btn-secondary" id="vnc-reveal-btn">Reveal</button>
+    <button type="button" class="btn-secondary" id="vnc-copy-btn">Copy password</button>
+    <span class="pass-msg" id="vnc-pass-msg" role="status"></span>
+  </div>
 </div>
+<script>
+(function () {
+  var box = document.getElementById('vnc-pass-box');
+  var out = document.getElementById('vnc-pass-value');
+  var revealBtn = document.getElementById('vnc-reveal-btn');
+  var copyBtn = document.getElementById('vnc-copy-btn');
+  var msg = document.getElementById('vnc-pass-msg');
+  var mask = '••••••••';
+  var cached = null;
+  var shown = false;
+  var copyTimer = null;
+
+  function fetchPassword() {
+    return fetch(box.dataset.endpoint, { headers: { 'Accept': 'application/json' } }).then(function (res) {
+      if (!res.ok) { throw new Error('http ' + res.status); }
+      return res.json();
+    }).then(function (data) {
+      if (!data || !data.password) { throw new Error('empty'); }
+      cached = data.password;
+      msg.style.display = 'none';
+      return cached;
+    }).catch(function (err) {
+      cached = null;
+      msg.textContent = 'VNC password not available';
+      msg.style.display = 'inline-block';
+      throw err;
+    });
+  }
+
+  revealBtn.addEventListener('click', function () {
+    if (shown) {
+      shown = false;
+      out.textContent = mask;
+      revealBtn.textContent = 'Reveal';
+      return;
+    }
+    (cached ? Promise.resolve(cached) : fetchPassword()).then(function (pw) {
+      out.textContent = pw;
+      shown = true;
+      revealBtn.textContent = 'Hide';
+    }).catch(function () {});
+  });
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () { fallbackCopy(text); });
+    }
+    fallbackCopy(text);
+    return Promise.resolve();
+  }
+
+  copyBtn.addEventListener('click', function () {
+    (cached ? Promise.resolve(cached) : fetchPassword()).then(function (pw) {
+      return copyText(pw);
+    }).then(function () {
+      copyBtn.textContent = 'Copied';
+      if (copyTimer) { clearTimeout(copyTimer); }
+      copyTimer = setTimeout(function () { copyBtn.textContent = 'Copy password'; }, 1500);
+    }).catch(function () {});
+  });
+})();
+</script>
 <form class="card" method="post" action="/browsers/{{.Browser.ContainerId}}">
   <h2>General</h2>
   <label for="name">Display name</label>

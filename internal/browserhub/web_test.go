@@ -1,6 +1,9 @@
 package browserhub
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -67,5 +70,43 @@ func TestOpenRemoteRedirectsForUnknownOrUnpublished(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/browsers/does-not-exist-999/open-remote", nil))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 redirect, got %d", rec.Code)
+	}
+}
+
+func TestVncPasswordEndpoint(t *testing.T) {
+	orig := loadVncPassword
+	t.Cleanup(func() { loadVncPassword = orig })
+	t.Setenv("ARTEL_HUB_FILE", filepath.Join(t.TempDir(), "browsers.json"))
+	h := NewHandler()
+
+	loadVncPassword = func(_ context.Context, _ string) (string, error) {
+		return "s3cret-pass\r\n", nil
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/browsers/abc123/vnc-password", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode JSON: %v", err)
+	}
+	if payload["password"] != "s3cret-pass" {
+		t.Errorf("expected trimmed password, got %q", payload["password"])
+	}
+	if rec.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("unexpected Content-Type %q", rec.Header().Get("Content-Type"))
+	}
+
+	loadVncPassword = func(_ context.Context, _ string) (string, error) {
+		return "", errors.New("no such file")
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/browsers/abc123/vnc-password", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || payload["error"] == "" {
+		t.Errorf("expected error JSON, got %q (err=%v)", rec.Body.String(), err)
 	}
 }
