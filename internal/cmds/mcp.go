@@ -1,11 +1,9 @@
 package cmds
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"sort"
 	"strings"
 
@@ -37,64 +35,46 @@ func mcpCall(srv settings.Server, toolName string, arguments map[string]any) (st
 // mcpCallRaw returns the serialized "content" array of the tool result, so
 // callers can handle non-text shapes (e.g. base64 resource blobs) themselves.
 func mcpCallRaw(srv settings.Server, toolName string, arguments map[string]any) (string, error) {
-	reqBody, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      1,
-		"method":  "tools/call",
-		"params": map[string]any{
-			"name":      toolName,
-			"arguments": arguments,
-		},
-	})
-	req, err := http.NewRequest("POST", srv.URL+"/mcp", bytes.NewReader(reqBody))
+	raw, err := mcpToolCallRaw(context.Background(), srv, toolName, arguments)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+srv.Token)
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("call %s: %w", toolName, err)
+	var result struct {
+		IsError bool `json:"isError"`
+		Content []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Resource *struct {
+				Blob string `json:"blob"`
+			} `json:"resource"`
+		} `json:"content"`
 	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("call %s: %s: %s", toolName, resp.Status, firstLine(data))
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", fmt.Errorf("parse %s result: %w", toolName, err)
 	}
-
-	var rpc struct {
-		Result *struct {
-			IsError bool `json:"isError"`
-			Content []struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				Resource *struct {
-					Blob string `json:"blob"`
-				} `json:"resource"`
-			} `json:"content"`
-		} `json:"result"`
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
+	if len(result.Content) == 0 {
+		return "", fmt.Errorf("%s: empty result: %s", toolName, firstLine(raw))
 	}
-	if err := json.Unmarshal(data, &rpc); err != nil {
-		return "", fmt.Errorf("parse %s response: %w", toolName, err)
+	if result.IsError {
+		return "", fmt.Errorf("%s: %s", toolName, firstLine([]byte(result.Content[0].Text)))
 	}
-	if rpc.Error != nil {
-		return "", fmt.Errorf("%s: %s", toolName, rpc.Error.Message)
-	}
-	if rpc.Result == nil || len(rpc.Result.Content) == 0 {
-		return "", fmt.Errorf("%s: empty result: %s", toolName, firstLine(data))
-	}
-	if rpc.Result.IsError {
-		return "", fmt.Errorf("%s: %s", toolName, firstLine([]byte(rpc.Result.Content[0].Text)))
-	}
-	content, err := json.Marshal(rpc.Result.Content)
+	content, err := json.Marshal(result.Content)
 	if err != nil {
 		return "", fmt.Errorf("marshal %s content: %w", toolName, err)
 	}
 	return string(content), nil
+}
+
+func mcpToolCallRaw(ctx context.Context, srv settings.Server, toolName string, arguments map[string]any) (json.RawMessage, error) {
+	sess := newMcpSession(srv)
+	if err := sess.connect(ctx); err != nil {
+		return nil, fmt.Errorf("connect %s: %w", srv.URL, err)
+	}
+	return sess.rpc(ctx, "tools/call", map[string]any{
+		"name":      toolName,
+		"arguments": arguments,
+	})
 }
 
 // vaultFileIndex returns path -> last-modified unix ms for every note and

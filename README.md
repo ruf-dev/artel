@@ -17,6 +17,8 @@
 | `artel harness sync [name] [--take-local \| --take-vault]` | Three-way status per file (in-sync / local-only / vault-only / conflict / missing) against the last-synced hashes in `~/.artel/harness/<server>/<name>/state.json`; the flags resolve non-clean files. |
 
 When `[name]` is omitted from `pull`/`push`/`sync`, the CLI uses the harness recorded for the resolved server in `settings.json` (falling back to `default_server`). Sync state — the setup JSON (`setup.json`), unpacked `payload/`, and per-file sha256 bases (`state.json`) — lives under `~/.artel/harness/<server>/<setup>/`. `harness install` records the same state, so `push`/`sync` work right after an install.
+| `artel mcp list [--server <name>] [--tool <name>]` | Generic JSON-RPC `tools/list` pass-through: prints raw `result` JSON (`tools` with `name`, `description`, `inputSchema`). With `--tool`, prints just that tool's entry (or exits 1 if absent from `tools/list`). No per-tool wrappers. |
+| `artel mcp call <tool> [json_args] [--server <name>]` | Generic JSON-RPC `tools/call` pass-through: takes arguments from `json_args`, else piped stdin, else `{}`; prints raw `result` JSON (`content` + `structuredContent`) to stdout. On JSON-RPC error or `isError: true` prints details to stderr and exits 1. Non-favorite tools omitted from `tools/list` still work by name; discover their schemas via `artel mcp call list_connection_tools '{"connection":"trello"}'`. |
 | `artel version` | Print version (injected via ldflags by goreleaser). |
 
 ## Release

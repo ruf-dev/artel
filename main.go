@@ -25,6 +25,8 @@ func main() {
 		err = cmds.Server(os.Args[2:])
 	case "harness":
 		err = cmds.Harness(os.Args[2:])
+	case "mcp":
+		err = cmds.Mcp(os.Args[2:])
 	case "version":
 		fmt.Println("artel", cmds.Version)
 	case "self-upgrade":
@@ -57,6 +59,8 @@ Usage:
   artel harness pull [name] [--server <name>] [--force]   fetch setup + files from the vault (default: installed harness)
   artel harness push [name] [--server <name>] [--force]   upload local files + setup to the vault (default: installed harness)
   artel harness sync [name] [--take-local|--take-vault]  show per-file vault/local divergence (default: installed harness)
+  artel mcp list [--server <name>] [--tool <name>]         list MCP tools (or one tool's schema) from the server as JSON
+  artel mcp call <tool> [json_args] [--server <name>]      call any MCP tool by name (JSON args or stdin), print raw result JSON
   artel version                                          print version
   artel self-upgrade                                     upgrade to the latest GitHub release (verified by checksum)
 

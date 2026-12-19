@@ -129,6 +129,7 @@ func TestSync_DiffAwareSkipsUnchangedVaultIO(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			Method string `json:"method"`
 			Params struct {
 				Name      string         `json:"name"`
 				Arguments map[string]any `json:"arguments"`
@@ -136,6 +137,19 @@ func TestSync_DiffAwareSkipsUnchangedVaultIO(t *testing.T) {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decode rpc: %v", err)
+		}
+		if req.Method == "initialize" {
+			w.Header().Set("Mcp-Session-Id", "test-session")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"result":  map[string]any{"protocolVersion": mcpProtocolVersion},
+			})
+			return
+		}
+		if req.Method == "notifications/initialized" {
+			w.WriteHeader(http.StatusAccepted)
+			return
 		}
 		var text string
 		switch req.Params.Name {
