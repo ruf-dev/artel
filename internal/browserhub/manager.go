@@ -14,6 +14,8 @@ type Browser struct {
 	IsRunning     bool        `json:"is_running"`
 	Name          string      `json:"name"`
 	Fingerprint   Fingerprint `json:"fingerprint"`
+	VncPort       string      `json:"vnc_port,omitempty"`
+	VncUrl        string      `json:"vnc_url,omitempty"`
 }
 
 func shortId(id string) string {
@@ -28,7 +30,7 @@ func mergeBrowser(c Container, stored Settings, hasStored bool) Browser {
 	if !hasStored || name == "" {
 		name = c.Name
 	}
-	return Browser{
+	b := Browser{
 		ContainerId:   c.Id,
 		ContainerName: c.Name,
 		ShortId:       shortId(c.Id),
@@ -36,7 +38,12 @@ func mergeBrowser(c Container, stored Settings, hasStored bool) Browser {
 		IsRunning:     c.Running,
 		Name:          name,
 		Fingerprint:   stored.Fingerprint,
+		VncPort:       c.VncPort,
 	}
+	if c.VncPort != "" {
+		b.VncUrl = "vnc://127.0.0.1:" + c.VncPort
+	}
+	return b
 }
 
 func List(ctx context.Context) ([]Browser, error) {

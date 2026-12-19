@@ -16,6 +16,38 @@ type Container struct {
 	State      string
 	Running    bool
 	ProfileDir string
+	VncPort    string
+}
+
+type PortBinding struct {
+	HostIp   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
+}
+
+func VncPortFromPorts(ports map[string][]PortBinding) string {
+	isDigits := func(s string) bool {
+		if s == "" {
+			return false
+		}
+		for _, r := range s {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	bindings := ports["5900/tcp"]
+	for _, b := range bindings {
+		if b.HostIp == "127.0.0.1" && isDigits(b.HostPort) {
+			return b.HostPort
+		}
+	}
+	for _, b := range bindings {
+		if isDigits(b.HostPort) {
+			return b.HostPort
+		}
+	}
+	return ""
 }
 
 func runDocker(ctx context.Context, stdin string, args ...string) (string, error) {
@@ -78,6 +110,9 @@ func InspectContainer(ctx context.Context, ref string) (Container, error) {
 		Mounts []struct {
 			Destination string `json:"Destination"`
 		} `json:"Mounts"`
+		NetworkSettings struct {
+			Ports map[string][]PortBinding `json:"Ports"`
+		} `json:"NetworkSettings"`
 	}
 	if err := json.Unmarshal([]byte(out), &raw); err != nil || len(raw) == 0 {
 		return Container{}, fmt.Errorf("inspect container %q: unexpected docker inspect output", ref)
@@ -88,6 +123,7 @@ func InspectContainer(ctx context.Context, ref string) (Container, error) {
 		State:      raw[0].State.Status,
 		Running:    raw[0].State.Running,
 		ProfileDir: "/profile",
+		VncPort:    VncPortFromPorts(raw[0].NetworkSettings.Ports),
 	}
 	for _, m := range raw[0].Mounts {
 		if m.Destination == "/profile" {

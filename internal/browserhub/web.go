@@ -1,9 +1,12 @@
 package browserhub
 
 import (
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
+	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -40,25 +43,70 @@ func handleBrowserList(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBrowserDetail(w http.ResponseWriter, r *http.Request) {
-	ref := strings.TrimPrefix(r.URL.Path, "/browsers/")
-	if ref == "" || strings.Contains(ref, "/") {
+	rest := strings.TrimPrefix(r.URL.Path, "/browsers/")
+	if id, ok := strings.CutSuffix(rest, "/open-remote"); ok {
+		if id == "" || strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		handleOpenRemote(w, r, id)
+		return
+	}
+	if rest == "" || strings.Contains(rest, "/") {
 		http.NotFound(w, r)
 		return
 	}
 	if r.Method == http.MethodPost {
-		handleBrowserSave(w, r, ref)
+		handleBrowserSave(w, r, rest)
 		return
 	}
-	b, err := Get(r.Context(), ref)
+	b, err := Get(r.Context(), rest)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	renderBrowserDetail(w, b, r.URL.Query().Get("saved") == "1", r.URL.Query().Get("opened") == "1", r.URL.Query().Get("error"))
+}
+
+func renderBrowserDetail(w http.ResponseWriter, b Browser, saved, opened bool, errMsg string) {
 	renderTemplate(w, detailTpl, map[string]any{
+		"VncHref": template.URL(b.VncUrl),
 		"Browser": b,
-		"Saved":   r.URL.Query().Get("saved") == "1",
-		"Error":   r.URL.Query().Get("error"),
+		"Saved":   saved,
+		"Opened":  opened,
+		"Error":   errMsg,
 	})
+}
+
+func handleOpenRemote(w http.ResponseWriter, r *http.Request, ref string) {
+	b, err := Get(r.Context(), ref)
+	if err != nil {
+		redirectDetail(w, r, ref, "", err)
+		return
+	}
+	if b.VncUrl == "" {
+		redirectDetail(w, r, ref, "", errVncNotPublished)
+		return
+	}
+	if err := openVnc(b.VncUrl); err != nil {
+		redirectDetail(w, r, b.ContainerId, "", err)
+		return
+	}
+	http.Redirect(w, r, "/browsers/"+url.PathEscape(b.ContainerId)+"?opened=1", http.StatusSeeOther)
+}
+
+var errVncNotPublished = errors.New("VNC port 5900 is not published on this container")
+
+func openVnc(vncUrl string) error {
+	tool := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		tool = "open"
+	}
+	cmd := exec.Command(tool, vncUrl)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }
 
 func handleBrowserSave(w http.ResponseWriter, r *http.Request, ref string) {
@@ -111,67 +159,141 @@ var pageHead = `
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Artel Hub</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f6f7f9; color: #1c1e21; margin: 0; }
-  header { background: #fff; border-bottom: 1px solid #e2e5ea; padding: 14px 28px; font-weight: 600; font-size: 18px; }
-  header a { color: inherit; text-decoration: none; }
-  main { max-width: 880px; margin: 28px auto; padding: 0 20px; }
-  .card { background: #fff; border: 1px solid #e2e5ea; border-radius: 10px; padding: 20px 24px; margin-bottom: 14px; display: block; text-decoration: none; color: inherit; }
-  a.card:hover { border-color: #4b6bfb; }
-  h1 { font-size: 22px; margin: 0 0 16px; }
-  h2 { font-size: 17px; margin: 0 0 6px; }
-  .muted { color: #667085; font-size: 13px; }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #eceff3; color: #475467; }
-  .badge.running { background: #dcfae6; color: #067647; }
-  label { display: block; font-weight: 500; font-size: 14px; margin: 14px 0 5px; }
-  label.check { font-weight: 400; display: flex; align-items: center; gap: 8px; }
-  label.check input { margin: 0; }
-  input[type=text] { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #cfd4dc; border-radius: 6px; font-size: 14px; }
-  button { margin-top: 20px; background: #4b6bfb; color: #fff; border: none; border-radius: 6px; padding: 9px 18px; font-size: 14px; cursor: pointer; }
-  .notice { padding: 11px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 14px; }
-  .notice.ok { background: #ecfdf3; color: #067647; border: 1px solid #abefc6; }
-  .notice.err { background: #fef3f2; color: #b42318; border: 1px solid #fecdca; }
-  .back { display: inline-block; margin-bottom: 16px; font-size: 13px; color: #4b6bfb; text-decoration: none; }
+  :root {
+    color-scheme: dark;
+    --bg: #000;
+    --bg-card: #0d0d0d;
+    --bg-elevated: #141414;
+    --bg-input: #111;
+    --bg-hover: rgb(255 255 255 / 4%);
+    --coral: #FF4B3E;
+    --coral-dim: rgb(255 75 62 / 12%);
+    --coral-border: rgb(255 75 62 / 40%);
+    --glow: 0 0.625rem 1.75rem -0.75rem rgb(255 75 62 / 35%);
+    --text: rgb(255 255 255 / 92%);
+    --text-2: rgb(255 255 255 / 58%);
+    --text-3: rgb(255 255 255 / 40%);
+    --border: rgb(255 255 255 / 7%);
+    --border-light: rgb(255 255 255 / 12%);
+  }
+  * { box-sizing: border-box; }
+  body { font-family: Comfortaa, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); margin: 0; font-size: 14px; line-height: 1.5; }
+  a { color: inherit; }
+  code, .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.86em; }
+  header.topbar { height: 3.5rem; background: #0d0d0d; border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 1.5rem; }
+  .brand { text-decoration: none; font-weight: 700; font-size: 1.05rem; letter-spacing: 0.01em; display: flex; align-items: center; gap: 0.5rem; }
+  .brand-dot { width: 0.625rem; height: 0.625rem; border-radius: 999px; background: var(--coral); box-shadow: 0 0 0.75rem rgb(255 75 62 / 60%); display: inline-block; }
+  .brand-sub { color: var(--text-3); font-weight: 400; font-size: 0.85rem; margin-left: 0.25rem; padding-left: 0.75rem; border-left: 1px solid var(--border-light); }
+  main { max-width: 56rem; margin: 2rem auto; padding: 0 1.25rem; }
+  .crumbs { font-size: 0.8rem; color: var(--text-3); margin-bottom: 1.25rem; display: flex; align-items: center; gap: 0.5rem; }
+  .crumbs a { color: var(--text-2); text-decoration: none; }
+  .crumbs a:hover { color: var(--coral); }
+  h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 1.25rem; }
+  h2 { font-size: 1rem; font-weight: 600; margin: 0; }
+  .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 1rem; padding: 1.25rem 1.5rem; margin-bottom: 0.875rem; }
+  .banner-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 1rem; padding: 1.375rem 1.5rem; text-decoration: none; display: flex; align-items: center; gap: 1.1rem; transition: background 0.15s, border-color 0.15s; }
+  .banner-card:hover { background: var(--bg-elevated); border-color: var(--coral-border); }
+  .icon-chip { width: 2.75rem; height: 2.75rem; border-radius: 0.875rem; background: var(--coral-dim); border: 1px solid var(--coral-border); box-shadow: var(--glow); display: flex; align-items: center; justify-content: center; color: var(--coral); font-size: 1.25rem; flex-shrink: 0; }
+  .banner-body { flex: 1; }
+  .banner-sub { color: var(--text-2); font-size: 0.82rem; margin-top: 0.2rem; }
+  .chevron { color: var(--text-3); font-size: 1.35rem; }
+  .browser-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; text-decoration: none; transition: background 0.15s, border-color 0.15s; }
+  .browser-row:hover { background: var(--bg-elevated); border-color: var(--border-light); }
+  .browser-meta { display: flex; flex-direction: column; gap: 0.3rem; }
+  .muted { color: var(--text-2); font-size: 0.82rem; }
+  .tertiary { color: var(--text-3); font-size: 0.78rem; }
+  .status { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: var(--text-2); padding: 0.2rem 0.7rem; border-radius: 999px; background: var(--bg-elevated); border: 1px solid var(--border-light); }
+  .status .dot { width: 0.45rem; height: 0.45rem; border-radius: 999px; background: var(--text-3); }
+  .status.running .dot { background: #4ade80; box-shadow: 0 0 0.5rem rgb(74 222 128 / 50%); }
+  label { display: block; font-weight: 500; font-size: 0.85rem; color: var(--text-2); margin: 1rem 0 0.4rem; }
+  label.check { font-weight: 400; color: var(--text); display: flex; align-items: center; gap: 0.6rem; margin: 0.7rem 0; }
+  label.check input { margin: 0; accent-color: var(--coral); width: 1rem; height: 1rem; }
+  input[type=text] { width: 100%; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-light); border-radius: 0.625rem; padding: 0.6rem 0.8rem; font-size: 0.88rem; outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
+  input[type=text]:focus { border-color: var(--coral); box-shadow: 0 0 0 3px var(--coral-dim); }
+  .btn-primary { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 1.25rem; background: #FF4B3E; color: #fff; text-decoration: none; border: none; border-radius: 999px; padding: 0.6rem 1.25rem; font-size: 0.88rem; font-family: inherit; font-weight: 600; cursor: pointer; box-shadow: var(--glow); }
+  .btn-primary:hover { filter: brightness(1.06); }
+  .btn-primary.disabled { background: var(--bg-elevated); color: var(--text-3); border: 1px solid var(--border-light); box-shadow: none; cursor: not-allowed; pointer-events: none; }
+  .section-title { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+  .notice { padding: 0.7rem 1rem; border-radius: 0.75rem; margin-bottom: 1rem; font-size: 0.84rem; }
+  .notice.ok { background: rgb(74 222 128 / 10%); color: #4ade80; border: 1px solid rgb(74 222 128 / 25%); }
+  .notice.err { background: var(--coral-dim); color: #ff8a80; border: 1px solid var(--coral-border); }
+  .vnc-link { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.8rem; color: var(--text-2); text-decoration: none; margin-left: 0.9rem; }
+  .vnc-link:hover { color: var(--coral); }
+  .remote-bar { margin-top: 1rem; display: flex; align-items: center; flex-wrap: wrap; }
 </style>
 </head>
-<body><header><a href="/">Artel Hub</a></header><main>
+<body>
+<header class="topbar"><a class="brand" href="/"><span class="brand-dot"></span>Artel<span class="brand-sub">Hub</span></a></header>
+<main>
 `
 
 var pageFoot = `</main></body></html>`
 
 var servicesTpl = template.Must(template.New("services").Parse(pageHead + `
 <h1>Services</h1>
-<a class="card" href="/browsers">
-  <h2>Browsers</h2>
-  <div class="muted">Manage Firefox browser containers and their fingerprint settings</div>
+<a class="banner-card" href="/browsers">
+  <div class="icon-chip">&#9678;</div>
+  <div class="banner-body">
+    <h2>Browsers</h2>
+    <div class="banner-sub">Manage Firefox browser containers and their fingerprint settings</div>
+  </div>
+  <div class="chevron">&rsaquo;</div>
 </a>
 ` + pageFoot))
 
 var browsersTpl = template.Must(template.New("browsers").Parse(pageHead + `
+<div class="crumbs"><a href="/">Services</a><span>/</span><span>Browsers</span></div>
 <h1>Browsers</h1>
 {{if .Error}}<div class="notice err">Docker error: {{.Error}}</div>{{end}}
-{{if .Browsers}}
-  {{range .Browsers}}
-  <a class="card" href="/browsers/{{.ContainerId}}">
-    <h2>{{.Name}} <span class="badge {{if .IsRunning}}running{{end}}">{{.State}}</span></h2>
-    <div class="muted">Container: {{.ContainerName}} &middot; ID: {{.ShortId}}</div>
+{{range .Browsers}}
+  <a class="card browser-row" href="/browsers/{{.ContainerId}}">
+    <div class="browser-meta">
+      <h2>{{.Name}}</h2>
+      <div class="muted">{{.ContainerName}} &middot; <code class="mono">{{.ShortId}}</code></div>
+    </div>
+    <span class="status {{if .IsRunning}}running{{end}}"><span class="dot"></span>{{.State}}</span>
   </a>
-  {{end}}
-{{else if not .Error}}
-  <div class="card muted">No browser containers found (label <code>artel.browser=true</code>).</div>
+{{else}}
+  {{if not .Error}}<div class="card muted">No browser containers found (label <code>artel.browser=true</code>).</div>{{end}}
 {{end}}
 ` + pageFoot))
 
 var detailTpl = template.Must(template.New("detail").Parse(pageHead + `
-<a class="back" href="/browsers">&larr; All browsers</a>
+<div class="crumbs"><a href="/">Services</a><span>/</span><a href="/browsers">Browsers</a><span>/</span><span>{{.Browser.Name}}</span></div>
 <h1>{{.Browser.Name}}</h1>
-<div class="muted" style="margin-bottom:12px">Container: {{.Browser.ContainerName}} &middot; ID: {{.Browser.ShortId}} &middot; Status: {{.Browser.State}}</div>
+<div class="card">
+  <div class="muted">{{.Browser.ContainerName}} &middot; <code class="mono">{{.Browser.ShortId}}</code></div>
+  <div class="remote-bar" style="margin-top:0.75rem">
+    <span class="status {{if .Browser.IsRunning}}running{{end}}"><span class="dot"></span>{{.Browser.State}}</span>
+  </div>
+</div>
 {{if .Saved}}<div class="notice ok">Settings saved.</div>{{end}}
+{{if .Opened}}<div class="notice ok">Remote control opened &mdash; connect with password if prompted</div>{{end}}
 {{if .Error}}<div class="notice err">{{.Error}}</div>{{end}}
+<div class="card">
+  <h2>Remote control</h2>
+  {{if .Browser.VncUrl}}
+  <div class="remote-bar">
+    <a class="btn-primary" style="margin-top:0" href="/browsers/{{.Browser.ContainerId}}/open-remote">Open remote control</a>
+    <a class="vnc-link" href="{{.VncHref}}">{{.Browser.VncUrl}}</a>
+  </div>
+  {{else}}
+  <div class="remote-bar">
+    <span class="btn-primary disabled" style="margin-top:0" aria-disabled="true">Open remote control</span>
+  </div>
+  <div class="tertiary" style="margin-top:0.6rem">VNC port 5900 is not published on this container</div>
+  {{end}}
+</div>
 <form class="card" method="post" action="/browsers/{{.Browser.ContainerId}}">
+  <h2>General</h2>
   <label for="name">Display name</label>
   <input type="text" id="name" name="name" value="{{.Browser.Name}}">
 
+  <div class="section-title">Fingerprint settings</div>
   <label for="user_agent">User agent</label>
   <input type="text" id="user_agent" name="user_agent" placeholder="Mozilla/5.0 ..." value="{{.Browser.Fingerprint.UserAgent}}">
 
@@ -185,6 +307,6 @@ var detailTpl = template.Must(template.New("detail").Parse(pageHead + `
   <label for="window_size">Window size (e.g. 1440x900)</label>
   <input type="text" id="window_size" name="window_size" placeholder="1440x900" value="{{.Browser.Fingerprint.WindowSize}}">
 
-  <button type="submit">Save settings</button>
+  <button class="btn-primary" type="submit">Save settings</button>
 </form>
 ` + pageFoot))
