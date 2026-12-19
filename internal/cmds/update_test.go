@@ -4,7 +4,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestVersionNewer(t *testing.T) {
@@ -89,5 +96,44 @@ func TestExtractBinaryMissing(t *testing.T) {
 	}
 	if _, err := extractBinary(tar.NewReader(zr)); err == nil {
 		t.Fatal("expected error for archive without artel binary")
+	}
+}
+
+func TestFetchLatestReleaseBypassesFreshCache(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	cached := updateCache{CheckedAt: time.Now(), Latest: "v0.3.0", URL: "https://example.com/v0.3.0"}
+	raw, _ := json.Marshal(cached)
+	cachePath := filepath.Join(tmpHome, ".artel", "update_check.json")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v0.4.1", "html_url": "https://example.com/v0.4.1"})
+	}))
+	defer server.Close()
+
+	origAPI := releasesAPI
+	releasesAPI = server.URL
+	t.Cleanup(func() { releasesAPI = origAPI })
+
+	if got := latestRelease(); got.Latest != "v0.3.0" {
+		t.Fatalf("cached latestRelease should return v0.3.0, got %s", got.Latest)
+	}
+	got, err := fetchLatestRelease()
+	if err != nil {
+		t.Fatalf("fetchLatestRelease: %v", err)
+	}
+	if got.Latest != "v0.4.1" {
+		t.Fatalf("fetchLatestRelease = %s, want v0.4.1 despite fresh cache", got.Latest)
+	}
+	saved, _ := os.ReadFile(cachePath)
+	if !strings.Contains(string(saved), "v0.4.1") {
+		t.Fatalf("cache not refreshed: %s", saved)
 	}
 }

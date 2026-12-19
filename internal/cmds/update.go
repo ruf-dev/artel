@@ -18,10 +18,9 @@ import (
 	"time"
 )
 
-const (
-	releasesAPI    = "https://api.github.com/repos/ruf-dev/artel/releases/latest"
-	updateCacheTTL = 24 * time.Hour
-)
+const updateCacheTTL = 24 * time.Hour
+
+var releasesAPI = "https://api.github.com/repos/ruf-dev/artel/releases/latest"
 
 type releaseInfo struct {
 	TagName string `json:"tag_name"`
@@ -43,8 +42,8 @@ func updateCachePath() string {
 }
 
 // latestRelease returns the newest published release, consulting a 24h disk
-// cache. Network errors and a missing cache file yield an empty result —
-// update checks must never break a real command.
+// cache for passive update checks. SelfUpgrade must use fetchLatestRelease so
+// an explicit upgrade never follows a stale cached tag.
 func latestRelease() updateCache {
 	path := updateCachePath()
 	if path != "" {
@@ -55,34 +54,41 @@ func latestRelease() updateCache {
 			}
 		}
 	}
+	c, err := fetchLatestRelease()
+	if err != nil {
+		return updateCache{}
+	}
+	return c
+}
 
+func fetchLatestRelease() (updateCache, error) {
 	client := &http.Client{Timeout: 3 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, releasesAPI, nil)
 	if err != nil {
-		return updateCache{}
+		return updateCache{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "artel-cli")
 	resp, err := client.Do(req)
 	if err != nil {
-		return updateCache{}
+		return updateCache{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return updateCache{}
+		return updateCache{}, fmt.Errorf("GET %s: %s", releasesAPI, resp.Status)
 	}
 	var rel releaseInfo
-	if json.NewDecoder(resp.Body).Decode(&rel) != nil || rel.TagName == "" {
-		return updateCache{}
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil || rel.TagName == "" {
+		return updateCache{}, fmt.Errorf("decode latest release response: %w", err)
 	}
 
 	c := updateCache{CheckedAt: time.Now(), Latest: rel.TagName, URL: rel.HTMLURL}
-	if path != "" {
+	if path := updateCachePath(); path != "" {
 		if raw, err := json.Marshal(c); err == nil {
 			_ = os.WriteFile(path, raw, 0o600)
 		}
 	}
-	return c
+	return c, nil
 }
 
 // versionNewer reports whether tag (like "v1.2.3") is strictly newer than
@@ -140,9 +146,9 @@ func MaybeWarnUpdate() {
 // SelfUpgrade downloads the latest release binary for this platform, verifies
 // it against the release's checksums.txt, and replaces the running executable.
 func SelfUpgrade(_ []string) error {
-	latest := latestRelease()
-	if latest.Latest == "" {
-		return fmt.Errorf("could not reach GitHub to check for releases; try again later")
+	latest, err := fetchLatestRelease()
+	if err != nil {
+		return fmt.Errorf("could not reach GitHub to check for releases (%w); try again later", err)
 	}
 	if Version != "" && Version != "dev" && !versionNewer(latest.Latest, Version) {
 		fmt.Printf("artel %s is already up to date (latest: %s)\n", Version, latest.Latest)
