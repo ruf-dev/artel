@@ -1,0 +1,123 @@
+package browserhub
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+type Container struct {
+	Id         string
+	Name       string
+	State      string
+	Running    bool
+	ProfileDir string
+}
+
+func runDocker(ctx context.Context, stdin string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", errors.New("docker CLI not found in PATH")
+		}
+		if msg != "" {
+			return "", fmt.Errorf("docker %s: %s", args[0], msg)
+		}
+		return "", fmt.Errorf("docker %s: %w", args[0], err)
+	}
+	return stdout.String(), nil
+}
+
+func ListContainers(ctx context.Context) ([]Container, error) {
+	out, err := runDocker(ctx, "", "ps", "-a", "--no-trunc", "--filter", "label=artel.browser=true", "--format", "{{.ID}}\t{{.Names}}\t{{.State}}")
+	if err != nil {
+		return nil, err
+	}
+	var containers []Container
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 3 {
+			continue
+		}
+		containers = append(containers, Container{
+			Id:      parts[0],
+			Name:    parts[1],
+			State:   parts[2],
+			Running: parts[2] == "running",
+		})
+	}
+	return containers, nil
+}
+
+func InspectContainer(ctx context.Context, ref string) (Container, error) {
+	out, err := runDocker(ctx, "", "inspect", ref)
+	if err != nil {
+		return Container{}, err
+	}
+	var raw []struct {
+		Id    string `json:"Id"`
+		Name  string `json:"Name"`
+		State struct {
+			Status  string `json:"Status"`
+			Running bool   `json:"Running"`
+		} `json:"State"`
+		Mounts []struct {
+			Destination string `json:"Destination"`
+		} `json:"Mounts"`
+	}
+	if err := json.Unmarshal([]byte(out), &raw); err != nil || len(raw) == 0 {
+		return Container{}, fmt.Errorf("inspect container %q: unexpected docker inspect output", ref)
+	}
+	c := Container{
+		Id:         raw[0].Id,
+		Name:       strings.TrimPrefix(raw[0].Name, "/"),
+		State:      raw[0].State.Status,
+		Running:    raw[0].State.Running,
+		ProfileDir: "/profile",
+	}
+	for _, m := range raw[0].Mounts {
+		if m.Destination == "/profile" {
+			c.ProfileDir = m.Destination
+			break
+		}
+		if strings.Contains(strings.ToLower(m.Destination), "profile") {
+			c.ProfileDir = m.Destination
+		}
+	}
+	return c, nil
+}
+
+func WriteUserJs(ctx context.Context, containerId, profileDir, content string) error {
+	path := strings.TrimRight(profileDir, "/") + "/user.js"
+	script := fmt.Sprintf("mkdir -p %s && cat > %s", shellQuote(profileDir), shellQuote(path))
+	_, err := runDocker(ctx, content, "exec", "-i", containerId, "sh", "-c", script)
+	if err != nil {
+		return fmt.Errorf("write user.js: %w", err)
+	}
+	return nil
+}
+
+func RestartContainer(ctx context.Context, containerId string) error {
+	if _, err := runDocker(ctx, "", "restart", containerId); err != nil {
+		return fmt.Errorf("restart container: %w", err)
+	}
+	return nil
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

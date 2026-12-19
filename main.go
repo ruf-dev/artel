@@ -15,6 +15,10 @@ func main() {
 	cmds.MaybeWarnUpdate()
 	var err error
 	switch os.Args[1] {
+	case "--hub":
+		err = cmds.Hub(os.Args[2:])
+	case "browser":
+		err = cmds.Browser(os.Args[2:])
 	case "login":
 		err = cmds.Login(os.Args[2:])
 	case "logout":
@@ -48,6 +52,10 @@ func usage() {
 	fmt.Print(`artel — artel harness CLI
 
 Usage:
+  artel --hub [--addr <host:port>]                        start local web hub on 127.0.0.1 and open it in the browser
+  artel browser list [--json]                             list browser containers (label artel.browser=true)
+  artel browser get <container-id-or-name> [--json]        print browser display name + fingerprint settings
+  artel browser set <container-id-or-name> [--name <name>] [--user-agent <ua>] [--language <lang>] [--resist-fingerprinting=bool] [--fingerprinting-protection=bool] [--disable-webgl=bool] [--window-size <WxH>] [--json]
   artel login [--server-url <url>] [--name <key-name>]   authorize via browser (default: artel.redsock.ru)
   artel logout [--server <name>]                          remove a stored token
   artel whoami [--server <name>]                          verify the stored token
