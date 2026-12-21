@@ -53,6 +53,7 @@ func usage() {
 
 Usage:
   artel --hub [--addr <host:port>]                        start local web hub on 127.0.0.1 and open it in the browser
+  artel browser create [name] [fingerprint flags] [--json]  create a browser container (jlesage/firefox, random VNC password)
   artel browser list [--json]                             list browser containers (label artel.browser=true)
   artel browser get <container-id-or-name> [--json]        print browser display name + fingerprint settings
   artel browser set <container-id-or-name> [--name <name>] [--user-agent <ua>] [--language <lang>] [--resist-fingerprinting=bool] [--fingerprinting-protection=bool] [--disable-webgl=bool] [--window-size <WxH>] [--json]

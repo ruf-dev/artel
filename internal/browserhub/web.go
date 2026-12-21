@@ -17,6 +17,7 @@ func NewHandler() http.Handler {
 	mux.HandleFunc("/", handleIndex)
 	mux.HandleFunc("/services", handleIndex)
 	mux.HandleFunc("/browsers", handleBrowserList)
+	mux.HandleFunc("/browsers/new", handleBrowserCreate)
 	mux.HandleFunc("/browsers/", handleBrowserDetail)
 	return mux
 }
@@ -37,11 +38,31 @@ func handleBrowserList(w http.ResponseWriter, r *http.Request) {
 	browsers, err := List(r.Context())
 	data := map[string]any{
 		"Browsers": browsers,
+		"Form":     url.Values{},
 	}
 	if err != nil {
 		data["Error"] = err.Error()
 	}
 	renderTemplate(w, browsersTpl, data)
+}
+
+func handleBrowserCreate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	err := r.ParseForm()
+	if err == nil {
+		patch := browserFormPatch(r)
+		var b *Browser
+		b, _, err = Create(r.Context(), r.FormValue("name"), patch)
+		if err == nil {
+			http.Redirect(w, r, "/browsers/"+url.PathEscape(b.ContainerId), http.StatusSeeOther)
+			return
+		}
+	}
+	browsers, _ := List(r.Context())
+	renderTemplate(w, browsersTpl, map[string]any{"Browsers": browsers, "Error": err.Error(), "Form": r.Form})
 }
 
 func handleBrowserDetail(w http.ResponseWriter, r *http.Request) {
@@ -153,12 +174,22 @@ func handleBrowserSave(w http.ResponseWriter, r *http.Request, ref string) {
 		redirectDetail(w, r, ref, "", err)
 		return
 	}
+	patch := browserFormPatch(r)
+	b, _, err := Apply(r.Context(), ref, patch)
+	if err != nil {
+		redirectDetail(w, r, ref, "", err)
+		return
+	}
+	redirectDetail(w, r, b.ContainerId, "1", nil)
+}
+
+func browserFormPatch(r *http.Request) Patch {
 	strPtr := func(key string) *string { v := r.FormValue(key); return &v }
 	boolPtr := func(key string) *bool {
 		v := r.FormValue(key) == "on" || r.FormValue(key) == "true"
 		return &v
 	}
-	patch := Patch{
+	return Patch{
 		Name:                     strPtr("name"),
 		UserAgent:                strPtr("user_agent"),
 		Language:                 strPtr("language"),
@@ -167,12 +198,6 @@ func handleBrowserSave(w http.ResponseWriter, r *http.Request, ref string) {
 		DisableWebgl:             boolPtr("disable_webgl"),
 		WindowSize:               strPtr("window_size"),
 	}
-	b, _, err := Apply(r.Context(), ref, patch)
-	if err != nil {
-		redirectDetail(w, r, ref, "", err)
-		return
-	}
-	redirectDetail(w, r, b.ContainerId, "1", nil)
 }
 
 func redirectDetail(w http.ResponseWriter, r *http.Request, id, saved string, applyErr error) {
@@ -292,7 +317,23 @@ var servicesTpl = template.Must(template.New("services").Parse(pageHead + `
 var browsersTpl = template.Must(template.New("browsers").Parse(pageHead + `
 <div class="crumbs"><a href="/">Services</a><span>/</span><span>Browsers</span></div>
 <h1>Browsers</h1>
-{{if .Error}}<div class="notice err">Docker error: {{.Error}}</div>{{end}}
+{{if .Error}}<div class="notice err">{{.Error}}</div>{{end}}
+<form class="card" method="post" action="/browsers/new">
+  <h2>Add browser</h2>
+  <label for="new-name">Container name (optional)</label>
+  <input type="text" id="new-name" name="name" value="{{.Form.Get "name"}}">
+  <div class="section-title">Fingerprint settings</div>
+  <label for="new-user-agent">User agent</label>
+  <input type="text" id="new-user-agent" name="user_agent" value="{{.Form.Get "user_agent"}}">
+  <label for="new-language">Language (Accept-Language)</label>
+  <input type="text" id="new-language" name="language" value="{{.Form.Get "language"}}">
+  <label class="check"><input type="checkbox" name="resist_fingerprinting" {{if .Form.Get "resist_fingerprinting"}}checked{{end}}> Resist fingerprinting (privacy.resistFingerprinting)</label>
+  <label class="check"><input type="checkbox" name="fingerprinting_protection" {{if .Form.Get "fingerprinting_protection"}}checked{{end}}> Fingerprinting protection (privacy.fingerprintingProtection)</label>
+  <label class="check"><input type="checkbox" name="disable_webgl" {{if .Form.Get "disable_webgl"}}checked{{end}}> Disable WebGL (webgl.disabled)</label>
+  <label for="new-window-size">Window size (e.g. 1440x900)</label>
+  <input type="text" id="new-window-size" name="window_size" value="{{.Form.Get "window_size"}}">
+  <button class="btn-primary" type="submit">Create browser</button>
+</form>
 {{range .Browsers}}
   <a class="card browser-row" href="/browsers/{{.ContainerId}}">
     <div class="browser-meta">

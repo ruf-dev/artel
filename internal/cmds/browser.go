@@ -15,9 +15,11 @@ import (
 
 func Browser(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: artel browser <list|get|set>")
+		return errors.New("usage: artel browser <list|get|set|create>")
 	}
 	switch args[0] {
+	case "create":
+		return browserCreate(args[1:])
 	case "list":
 		return browserList(args[1:])
 	case "get":
@@ -25,7 +27,7 @@ func Browser(args []string) error {
 	case "set":
 		return browserSet(args[1:])
 	default:
-		return fmt.Errorf("unknown browser command %q: use list, get, or set", args[0])
+		return fmt.Errorf("unknown browser command %q: use list, get, set, or create", args[0])
 	}
 }
 
@@ -128,6 +130,63 @@ func browserSet(args []string) error {
 		return printJson(b)
 	}
 	printBrowserSettings(b, restarted)
+	return nil
+}
+
+func browserCreate(args []string) error {
+	fs := flag.NewFlagSet("browser create", flag.ContinueOnError)
+	userAgent := fs.String("user-agent", "", "Firefox general.useragent.override")
+	language := fs.String("language", "", "Firefox intl.accept_languages")
+	resist := fs.Bool("resist-fingerprinting", false, "Firefox privacy.resistFingerprinting")
+	protection := fs.Bool("fingerprinting-protection", false, "Firefox privacy.fingerprintingProtection")
+	disableWebgl := fs.Bool("disable-webgl", false, "Firefox webgl.disabled")
+	windowSize := fs.String("window-size", "", "window size metadata (e.g. 1440x900)")
+	asJson := fs.Bool("json", false, "output as JSON")
+
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return errors.New("usage: artel browser create [name] [--user-agent <ua>] [--language <lang>] [--resist-fingerprinting=true|false] [--fingerprinting-protection=true|false] [--disable-webgl=true|false] [--window-size <WxH>] [--json]")
+	}
+
+	var patch browserhub.Patch
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "user-agent":
+			patch.UserAgent = userAgent
+		case "language":
+			patch.Language = language
+		case "resist-fingerprinting":
+			patch.ResistFingerprinting = resist
+		case "fingerprinting-protection":
+			patch.FingerprintingProtection = protection
+		case "disable-webgl":
+			patch.DisableWebgl = disableWebgl
+		case "window-size":
+			patch.WindowSize = windowSize
+		}
+	})
+
+	name := ""
+	if len(pos) == 1 {
+		name = pos[0]
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	b, password, err := browserhub.Create(ctx, name, patch)
+	if err != nil {
+		return err
+	}
+	if *asJson {
+		result := struct {
+			*browserhub.Browser
+			VncPassword string `json:"vnc_password"`
+		}{b, password}
+		return printJson(result)
+	}
+	fmt.Printf("Name: %s\nContainer ID: %s\nVNC: %s\nVNC password: %s\n", b.Name, b.ContainerId, b.VncUrl, password)
 	return nil
 }
 

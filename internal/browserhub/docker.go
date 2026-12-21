@@ -68,6 +68,9 @@ func runDocker(ctx context.Context, stdin string, args ...string) (string, error
 		}
 		return "", fmt.Errorf("docker %s: %w", args[0], err)
 	}
+	if args[0] == "logs" {
+		return stdout.String() + stderr.String(), nil
+	}
 	return stdout.String(), nil
 }
 
@@ -138,9 +141,17 @@ func InspectContainer(ctx context.Context, ref string) (Container, error) {
 }
 
 func WriteUserJs(ctx context.Context, containerId, profileDir, content string) error {
+	script := "for d in " + shellQuote(strings.TrimRight(profileDir, "/")+"/profile") + "/*.default*; do [ -d \"$d\" ] && { echo \"$d\"; exit 0; }; done; " +
+		"[ -f " + shellQuote(strings.TrimRight(profileDir, "/")+"/profile/prefs.js") + " ] && { echo " + shellQuote(strings.TrimRight(profileDir, "/")+"/profile") + "; exit 0; }; " +
+		"echo " + shellQuote(profileDir)
+	resolved, err := runDocker(ctx, "", "exec", containerId, "sh", "-c", script)
+	if err != nil {
+		return fmt.Errorf("resolve Firefox profile: %w", err)
+	}
+	profileDir = strings.TrimSpace(resolved)
 	path := strings.TrimRight(profileDir, "/") + "/user.js"
-	script := fmt.Sprintf("mkdir -p %s && cat > %s", shellQuote(profileDir), shellQuote(path))
-	_, err := runDocker(ctx, content, "exec", "-i", containerId, "sh", "-c", script)
+	script = fmt.Sprintf("mkdir -p %s && cat > %s", shellQuote(profileDir), shellQuote(path))
+	_, err = runDocker(ctx, content, "exec", "-i", containerId, "sh", "-c", script)
 	if err != nil {
 		return fmt.Errorf("write user.js: %w", err)
 	}
