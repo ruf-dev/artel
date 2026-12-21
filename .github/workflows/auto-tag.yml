@@ -10,11 +10,14 @@ permissions:
 jobs:
   tag:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Bump patch version and push tag
+        id: bump
         run: |
           latest=$(git tag --sort=-v:refname --merged origin/main | head -1)
           if [ -z "$latest" ]; then
@@ -24,8 +27,10 @@ jobs:
           new="v${major}.${minor}.$((patch + 1))"
           git tag "$new"
           git push origin "$new"
-          echo "TAG=$new" >> "$GITHUB_ENV"
-      - name: Run release
-        uses: ./.github/workflows/release.yml
-        with:
-          ref: ${{ env.TAG }}
+          echo "tag=$new" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    uses: ./.github/workflows/release.yml
+    with:
+      ref: ${{ needs.tag.outputs.tag }}
