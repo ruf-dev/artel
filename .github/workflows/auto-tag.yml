@@ -24,3 +24,8 @@ jobs:
           new="v${major}.${minor}.$((patch + 1))"
           git tag "$new"
           git push origin "$new"
+          echo "TAG=$new" >> "$GITHUB_ENV"
+      - name: Run release
+        uses: ./.github/workflows/release.yml
+        with:
+          ref: ${{ env.TAG }}
