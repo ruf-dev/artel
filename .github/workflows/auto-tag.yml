@@ -1,0 +1,26 @@
+name: auto-tag
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Bump patch version and push tag
+        run: |
+          latest=$(git tag --sort=-v:refname --merged origin/main | head -1)
+          if [ -z "$latest" ]; then
+            latest="v0.0.0"
+          fi
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          new="v${major}.${minor}.$((patch + 1))"
+          git tag "$new"
+          git push origin "$new"
