@@ -46,7 +46,7 @@ func TestBrowserDetailVncRendering(t *testing.T) {
 	rec := httptest.NewRecorder()
 	renderBrowserDetail(rec, withVnc, false, true, "")
 	body := rec.Body.String()
-	for _, want := range []string{`href="/browsers/abc123/open-remote"`, "Open remote control", `href="vnc://127.0.0.1:5900"`, "Remote control opened"} {
+	for _, want := range []string{`href="/browsers/abc123/open-remote"`, "Open via VNC", `href="vnc://127.0.0.1:5900"`, "Remote control opened"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("settings page with VNC missing %q", want)
 		}

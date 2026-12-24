@@ -361,15 +361,20 @@ var detailTpl = template.Must(template.New("detail").Parse(pageHead + `
 {{if .Error}}<div class="notice err">{{.Error}}</div>{{end}}
 <div class="card">
   <h2>Remote control</h2>
+  <div class="remote-bar" style="gap:0.6rem">
   {{if .Browser.VncUrl}}
-  <div class="remote-bar">
-    <a class="btn-primary" style="margin-top:0" href="/browsers/{{.Browser.ContainerId}}/open-remote">Open remote control</a>
+    <a class="btn-primary" style="margin-top:0" href="/browsers/{{.Browser.ContainerId}}/open-remote">Open via VNC</a>
     <a class="vnc-link" href="{{.VncHref}}">{{.Browser.VncUrl}}</a>
-  </div>
   {{else}}
-  <div class="remote-bar">
-    <span class="btn-primary disabled" style="margin-top:0" aria-disabled="true">Open remote control</span>
+    <span class="btn-primary disabled" style="margin-top:0" aria-disabled="true">Open via VNC</span>
+  {{end}}
+  {{if .Browser.NoVncUrl}}
+    <a class="btn-secondary" style="margin-top:0;padding:0.6rem 1.1rem;font-size:0.88rem" href="{{.Browser.NoVncUrl}}" target="_blank" rel="noopener">Open in browser</a>
+  {{else}}
+    <span class="btn-secondary" style="margin-top:0;opacity:0.5;cursor:not-allowed" aria-disabled="true">Open in browser</span>
+  {{end}}
   </div>
+  {{if not .Browser.VncUrl}}
   <div class="tertiary" style="margin-top:0.6rem">VNC port 5900 is not published on this container</div>
   {{end}}
   <div class="pass-row" id="vnc-pass-box" data-endpoint="/browsers/{{.Browser.ContainerId}}/vnc-password">
