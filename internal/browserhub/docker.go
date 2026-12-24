@@ -15,8 +15,11 @@ type Container struct {
 	Name       string
 	State      string
 	Running    bool
+	Display    string
 	ProfileDir string
 	VncPort    string
+	NoVncPort  string
+	Secure     bool
 }
 
 type PortBinding struct {
@@ -25,6 +28,10 @@ type PortBinding struct {
 }
 
 func VncPortFromPorts(ports map[string][]PortBinding) string {
+	return PortFromPorts(ports, "5900/tcp")
+}
+
+func PortFromPorts(ports map[string][]PortBinding, port string) string {
 	isDigits := func(s string) bool {
 		if s == "" {
 			return false
@@ -36,7 +43,7 @@ func VncPortFromPorts(ports map[string][]PortBinding) string {
 		}
 		return true
 	}
-	bindings := ports["5900/tcp"]
+	bindings := ports[port]
 	for _, b := range bindings {
 		if b.HostIp == "127.0.0.1" && isDigits(b.HostPort) {
 			return b.HostPort
@@ -110,6 +117,9 @@ func InspectContainer(ctx context.Context, ref string) (Container, error) {
 			Status  string `json:"Status"`
 			Running bool   `json:"Running"`
 		} `json:"State"`
+		Config struct {
+			Env []string `json:"Env"`
+		} `json:"Config"`
 		Mounts []struct {
 			Destination string `json:"Destination"`
 		} `json:"Mounts"`
@@ -126,7 +136,17 @@ func InspectContainer(ctx context.Context, ref string) (Container, error) {
 		State:      raw[0].State.Status,
 		Running:    raw[0].State.Running,
 		ProfileDir: "/profile",
+		Display:    ":0",
 		VncPort:    VncPortFromPorts(raw[0].NetworkSettings.Ports),
+		NoVncPort:  PortFromPorts(raw[0].NetworkSettings.Ports, "5800/tcp"),
+	}
+	for _, env := range raw[0].Config.Env {
+		if strings.HasPrefix(env, "DISPLAY=") && strings.TrimPrefix(env, "DISPLAY=") != "" {
+			c.Display = strings.TrimPrefix(env, "DISPLAY=")
+		}
+		if env == "SECURE_CONNECTION=1" {
+			c.Secure = true
+		}
 	}
 	for _, m := range raw[0].Mounts {
 		if m.Destination == "/profile" {
@@ -141,9 +161,10 @@ func InspectContainer(ctx context.Context, ref string) (Container, error) {
 }
 
 func WriteUserJs(ctx context.Context, containerId, profileDir, content string) error {
-	script := "for d in " + shellQuote(strings.TrimRight(profileDir, "/")+"/profile") + "/*.default*; do [ -d \"$d\" ] && { echo \"$d\"; exit 0; }; done; " +
-		"[ -f " + shellQuote(strings.TrimRight(profileDir, "/")+"/profile/prefs.js") + " ] && { echo " + shellQuote(strings.TrimRight(profileDir, "/")+"/profile") + "; exit 0; }; " +
-		"echo " + shellQuote(profileDir)
+	base := strings.TrimRight(profileDir, "/") + "/profile"
+	candidates := shellQuote("/config/profile") + " " + shellQuote(base) + " " + shellQuote("/config/profile") + "/*.default* " + shellQuote(base) + "/*.default*"
+	script := "for d in " + candidates + "; do [ -f \"$d/prefs.js\" ] && { echo \"$d\"; exit 0; }; done; " +
+		"for d in " + candidates + "; do [ -d \"$d\" ] && { echo \"$d\"; exit 0; }; done; echo " + shellQuote(profileDir)
 	resolved, err := runDocker(ctx, "", "exec", containerId, "sh", "-c", script)
 	if err != nil {
 		return fmt.Errorf("resolve Firefox profile: %w", err)

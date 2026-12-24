@@ -55,7 +55,7 @@ func handleBrowserCreate(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		patch := browserFormPatch(r)
 		var b *Browser
-		b, _, err = Create(r.Context(), r.FormValue("name"), patch)
+		b, _, err = Create(r.Context(), r.FormValue("name"), patch, CreateOptions{})
 		if err == nil {
 			http.Redirect(w, r, "/browsers/"+url.PathEscape(b.ContainerId), http.StatusSeeOther)
 			return

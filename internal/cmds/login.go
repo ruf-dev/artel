@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 
@@ -231,10 +232,17 @@ func exchangeCode(base, clientID, redirectURI, code, verifier string) (string, e
 	return out.AccessToken, nil
 }
 
-func openBrowser(target string) {
-	// macOS only for now; Linux (xdg-open) and Windows (rundll32) land with
-	// cross-platform release builds.
-	execCmd("open", target)
+func openBrowser(target string) error {
+	name := "open"
+	if runtime.GOOS == "linux" {
+		name = "xdg-open"
+	}
+	cmd := commandContext(name, target)
+	err := cmd.Start()
+	if err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }
 
 func execCmd(name string, args ...string) {

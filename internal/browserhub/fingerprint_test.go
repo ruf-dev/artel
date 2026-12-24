@@ -22,6 +22,9 @@ func TestGenerateUserJsEscapingAndMappings(t *testing.T) {
 		`user_pref("privacy.resistFingerprinting", true);`,
 		`user_pref("privacy.fingerprintingProtection", false);`,
 		`user_pref("webgl.disabled", true);`,
+		`user_pref("browser.startup.page", 3);`,
+		`user_pref("browser.sessionstore.resume_from_crash", true);`,
+		`user_pref("browser.sessionstore.restore_on_demand", false);`,
 	}
 	lines := strings.Split(strings.TrimSpace(got), "\n")
 	if len(lines) != len(wantLines) {

@@ -51,3 +51,19 @@ Functional: login (browser OAuth), multi-server management, whoami/logout,
 `harness list`, and `harness install` (native, no python).
 Missing: Linux/Windows browser open, shell completion, Homebrew scoop packaging,
 version pinning of the server API.
+
+## Browser containers
+
+`artel browser create my-browser --window-size 1280x720` starts a persistent Firefox container. BiDi is enabled by default; `--remote-debugging` remains accepted. noVNC uses HTTPS by default with a self-signed certificate (`SECURE_CONNECTION=1`); custom certificates may be placed in `/config/certs`. Use `--http` for HTTP, and `--viewer browser|vnc` or `--open` to open a viewer. `artel browser help` provides a guide for agents. `artel browser get my-browser --json` reports `vnc_url`, `vnc_password`, `no_vnc_url`, and `bidi_url`.
+
+```sh
+artel browser open my-browser https://example.com
+artel browser eval my-browser --js 'document.title'
+artel browser screenshot my-browser --out capture.png --crop 0,0,400,300 --scale 0.5
+printf 'Привет' | artel browser clipboard set my-browser
+artel browser clipboard get my-browser
+```
+
+Clipboard get/set transfers UTF-8 through the container independently of secure contexts and the browser Clipboard API, including when using a remote Docker context over SSH. Classic VNC cut-text uses Latin-1, which can turn Cyrillic into question marks or mojibake. `navigator.clipboard` can fail with `NotAllowedError` without user activation. noVNC's Sync with Host Clipboard requires HTTPS or localhost and browser Clipboard permission; noVNC disables synchronization when permission is denied.
+
+For remote or datacenter access from a Mac, use an HTTPS URL for a secure context: configure a TLS reverse proxy with WebSocket upgrades and `WEB_AUTHENTICATION=1`, or use Tailscale Serve. Alternatively, forward the noVNC port with `ssh -N -L 5800:127.0.0.1:5800 user@host` and open `http(s)://localhost:5800`; SSH `-J` also works. Forward VNC with `-L 5900:127.0.0.1:5900` for a native client; classic VNC cut-text is ASCII-only in practice and does not use the Clipboard API. Use the actual host ports reported by `get` in these forwarding commands.

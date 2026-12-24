@@ -17,6 +17,7 @@ type Fingerprint struct {
 type Settings struct {
 	ContainerId string      `json:"container_id"`
 	Name        string      `json:"name"`
+	Secure      bool        `json:"secure,omitempty"`
 	Fingerprint Fingerprint `json:"fingerprint"`
 }
 
@@ -74,5 +75,6 @@ func GenerateUserJs(fp Fingerprint) string {
 	fmt.Fprintf(&b, "user_pref(\"privacy.resistFingerprinting\", %t);\n", fp.ResistFingerprinting)
 	fmt.Fprintf(&b, "user_pref(\"privacy.fingerprintingProtection\", %t);\n", fp.FingerprintingProtection)
 	fmt.Fprintf(&b, "user_pref(\"webgl.disabled\", %t);\n", fp.DisableWebgl)
+	b.WriteString("user_pref(\"browser.startup.page\", 3);\nuser_pref(\"browser.sessionstore.resume_from_crash\", true);\nuser_pref(\"browser.sessionstore.restore_on_demand\", false);\n")
 	return b.String()
 }

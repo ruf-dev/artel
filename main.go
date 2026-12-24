@@ -53,10 +53,16 @@ func usage() {
 
 Usage:
   artel --hub [--addr <host:port>]                        start local web hub on 127.0.0.1 and open it in the browser
-  artel browser create [name] [fingerprint flags] [--json]  create a browser container (jlesage/firefox, random VNC password)
+  artel browser create <name> [--window-size WxH] [--remote-debugging] [--http] [--viewer browser|vnc] [--open] [fingerprint flags] [--json]  create a browser container (jlesage/firefox, random VNC password)
   artel browser list [--json]                             list browser containers (label artel.browser=true)
   artel browser get <container-id-or-name> [--json]        print browser display name + fingerprint settings
   artel browser set <container-id-or-name> [--name <name>] [--user-agent <ua>] [--language <lang>] [--resist-fingerprinting=bool] [--fingerprinting-protection=bool] [--disable-webgl=bool] [--window-size <WxH>] [--json]
+  artel browser view <name> [--browser|--vnc]              open a browser viewer
+  artel browser open <name> <url>                         open a tab
+  artel browser eval <name> --js <code>                    evaluate JavaScript
+  artel browser screenshot <name> [--out file.png]        save a screenshot
+  artel browser clipboard get|set <name>                   access UTF-8 clipboard
+  artel browser help                                      show browser usage guide
   artel login [--server-url <url>] [--name <key-name>]   authorize via browser (default: artel.redsock.ru)
   artel logout [--server <name>]                          remove a stored token
   artel whoami [--server <name>]                          verify the stored token

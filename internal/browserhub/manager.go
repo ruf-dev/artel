@@ -16,6 +16,11 @@ type Browser struct {
 	Fingerprint   Fingerprint `json:"fingerprint"`
 	VncPort       string      `json:"vnc_port,omitempty"`
 	VncUrl        string      `json:"vnc_url,omitempty"`
+	NoVncPort     string      `json:"no_vnc_port,omitempty"`
+	NoVncUrl      string      `json:"no_vnc_url,omitempty"`
+	VncPassword   string      `json:"vnc_password,omitempty"`
+	BidiUrl       string      `json:"bidi_url,omitempty"`
+	BidiPort      string      `json:"bidi_port,omitempty"`
 }
 
 func shortId(id string) string {
@@ -39,9 +44,17 @@ func mergeBrowser(c Container, stored Settings, hasStored bool) Browser {
 		Name:          name,
 		Fingerprint:   stored.Fingerprint,
 		VncPort:       c.VncPort,
+		NoVncPort:     c.NoVncPort,
 	}
 	if c.VncPort != "" {
 		b.VncUrl = "vnc://127.0.0.1:" + c.VncPort
+	}
+	if c.NoVncPort != "" {
+		scheme := "http"
+		if c.Secure {
+			scheme = "https"
+		}
+		b.NoVncUrl = scheme + "://127.0.0.1:" + c.NoVncPort
 	}
 	return b
 }
@@ -57,6 +70,10 @@ func List(ctx context.Context) ([]Browser, error) {
 	}
 	browsers := make([]Browser, 0, len(containers))
 	for _, c := range containers {
+		c, err = inspectWithProfile(ctx, c)
+		if err != nil {
+			return nil, err
+		}
 		s, ok := store.Browsers[c.Id]
 		browsers = append(browsers, mergeBrowser(c, s, ok))
 	}
@@ -111,7 +128,15 @@ func Get(ctx context.Context, ref string) (Browser, error) {
 		return Browser{}, err
 	}
 	s, ok := store.Browsers[c.Id]
-	return mergeBrowser(c, s, ok), nil
+	b := mergeBrowser(c, s, ok)
+	b.VncPassword, _ = ReadVncPassword(ctx, c.Id, c.ProfileDir)
+	if c.Running {
+		info, err := EnsureDaemon(ctx, c.Id)
+		if err == nil {
+			setBidi(&b, info)
+		}
+	}
+	return b, nil
 }
 
 // Apply updates stored settings and applies fingerprint changes to the container.
@@ -150,4 +175,9 @@ func Apply(ctx context.Context, ref string, patch Patch) (Browser, bool, error) 
 		c.State = "running"
 	}
 	return mergeBrowser(c, updated, true), fpChanged, nil
+}
+
+func setBidi(b *Browser, info DaemonInfo) {
+	b.BidiPort = info.BidiPort
+	b.BidiUrl = "ws://127.0.0.1:" + info.BidiPort + "/session"
 }
