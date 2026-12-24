@@ -49,7 +49,7 @@ go build -o artel .
 
 Functional: login (browser OAuth), multi-server management, whoami/logout,
 `harness list`, and `harness install` (native, no python).
-Missing: Linux/Windows browser open, shell completion, Homebrew scoop packaging,
+Missing: Windows browser open, shell completion, Homebrew scoop packaging,
 version pinning of the server API.
 
 ## Browser containers
