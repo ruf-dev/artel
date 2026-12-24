@@ -321,8 +321,51 @@ func (d *daemonControl) operation(kind string, req map[string]string) (json.RawM
 	}
 	return d.client.call("browsingContext.captureScreenshot", map[string]string{"context": id})
 }
+func (d *daemonControl) serveBidi(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil || req.Method == "" {
+		http.Error(w, "invalid bidi request", http.StatusBadRequest)
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.client == nil {
+		if err := d.connect(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	result, err := d.client.call(req.Method, req.Params)
+	if err != nil {
+		d.client.endAndClose()
+		d.client = nil
+		if err := d.connect(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		result, err = d.client.call(req.Method, req.Params)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(result)
+}
+
 func (d *daemonControl) serve(w http.ResponseWriter, r *http.Request) {
 	kind := strings.TrimPrefix(r.URL.Path, "/")
+	if kind == "bidi" {
+		d.serveBidi(w, r)
+		return
+	}
 	req := map[string]string{}
 	if kind == "contexts" {
 		if r.Method != http.MethodGet {
@@ -381,7 +424,7 @@ func RunDaemon(id string) error {
 	d := &daemonControl{id: id}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
-	for _, p := range []string{"/open", "/eval", "/screenshot", "/contexts"} {
+	for _, p := range []string{"/open", "/eval", "/screenshot", "/contexts", "/bidi"} {
 		mux.HandleFunc(p, d.serve)
 	}
 	server := &http.Server{Handler: mux}
